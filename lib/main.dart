@@ -1413,7 +1413,7 @@ class CustomerTAccountScreen extends StatefulWidget {
 class _CustomerTAccountScreenState extends State<CustomerTAccountScreen> {
   RowMap? _customer;
   RowMap? _shop;
-  List> _blocks = [];
+  CardList _blocks = [];
 
   @override
   void initState() {
@@ -1427,7 +1427,7 @@ class _CustomerTAccountScreenState extends State<CustomerTAccountScreen> {
     final sRows = await db.query('shop_profile', where: 'id = 1');
     final invs = await db.query('invoices', where: 'customer_id = ?', whereArgs: [widget.customerId], orderBy: 'created_at ASC, id ASC');
 
-    final blocks = >[];
+    final CardList blocks = [];
     for (final inv in invs) {
       final invId = _toInt(inv['id']);
       final allocs = await db.rawQuery(
