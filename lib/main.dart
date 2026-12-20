@@ -4,11 +4,16 @@ import 'package:flutter/material.dart';
 import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
 import 'package:printing/printing.dart';
+import 'package:sqflite/sqflite.dart';
 import 'db/app_database.dart';
 
 typedef RowMap = Map<String, Object?>;
 typedef RowList = List<RowMap>;
-typedef StrokeList = List<List<Offset>>;
+typedef Stroke = List<Offset>;
+typedef StrokeList = List<Stroke>;
+typedef BillLines = List<String>;
+typedef PendingCard = Map<String, Object>;
+typedef CardList = List<PendingCard>;
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -47,7 +52,6 @@ class KiranaKhataApp extends StatelessWidget {
   }
 }
 
-// ---------------- STARTUP GATE (FIRST-LAUNCH OWNER SETUP) ----------------
 class StartupGate extends StatefulWidget {
   const StartupGate({super.key});
 
@@ -95,7 +99,6 @@ class _StartupGateState extends State<StartupGate> {
   }
 }
 
-// ---------------- SHOP SETUP & SIGNATURE PAD ----------------
 class ShopSetupScreen extends StatefulWidget {
   final bool isFirstLaunch;
   final VoidCallback? onSaved;
@@ -113,7 +116,7 @@ class _ShopSetupScreenState extends State<ShopSetupScreen> {
   final _addrCtrl = TextEditingController();
   final _gstCtrl = TextEditingController();
   StrokeList _strokes = [];
-  List<Offset> _currentStroke = [];
+  Stroke _currentStroke = [];
 
   @override
   void initState() {
@@ -222,7 +225,7 @@ class _ShopSetupScreenState extends State<ShopSetupScreen> {
                       onPanUpdate: (d) => setState(() => _currentStroke.add(d.localPosition)),
                       onPanEnd: (_) => setState(() {
                         if (_currentStroke.isNotEmpty) {
-                          _strokes.add(List<Offset>.from(_currentStroke));
+                          _strokes.add(Stroke.from(_currentStroke));
                           _currentStroke = [];
                         }
                       }),
@@ -238,10 +241,7 @@ class _ShopSetupScreenState extends State<ShopSetupScreen> {
             ),
           ),
           const SizedBox(height: 16),
-          SizedBox(
-            height: 48,
-            child: ElevatedButton(onPressed: _save, child: const Text('Save & Continue')),
-          ),
+          SizedBox(height: 48, child: ElevatedButton(onPressed: _save, child: const Text('Save & Continue'))),
         ],
       ),
     );
@@ -274,7 +274,6 @@ class _SignaturePainter extends CustomPainter {
   bool shouldRepaint(covariant _SignaturePainter oldDelegate) => true;
 }
 
-// ---------------- HOME DASHBOARD ----------------
 class HomeDashboardScreen extends StatefulWidget {
   const HomeDashboardScreen({super.key});
 
@@ -334,21 +333,9 @@ class _HomeDashboardScreenState extends State<HomeDashboardScreen> {
           children: [
             Row(
               children: [
-                Expanded(
-                  child: _StatCard(
-                    title: 'Total Pending',
-                    value: '₹${_totalPending.toStringAsFixed(2)}',
-                    color: const Color(0xFFB71C1C),
-                  ),
-                ),
+                Expanded(child: _StatCard(title: 'Total Pending', value: '₹${_totalPending.toStringAsFixed(2)}', color: const Color(0xFFB71C1C))),
                 const SizedBox(width: 12),
-                Expanded(
-                  child: _StatCard(
-                    title: 'Pending D.O.',
-                    value: '$_pendingDoCount Orders',
-                    color: const Color(0xFF1B5E20),
-                  ),
-                ),
+                Expanded(child: _StatCard(title: 'Pending D.O.', value: '$_pendingDoCount Orders', color: const Color(0xFF1B5E20))),
               ],
             ),
             const SizedBox(height: 14),
@@ -426,7 +413,6 @@ class _NavTile extends StatelessWidget {
   }
 }
 
-// ---------------- ITEMS & STOCK (DYNAMIC PACK / BORI CONVERSION) ----------------
 class ItemsStockScreen extends StatefulWidget {
   const ItemsStockScreen({super.key});
 
@@ -606,7 +592,6 @@ class _ItemsStockScreenState extends State<ItemsStockScreen> {
   }
 }
 
-// ---------------- CUSTOMER LEDGER + T-ACCOUNT + JAMA RECEIPT ----------------
 class CustomerLedgerScreen extends StatefulWidget {
   const CustomerLedgerScreen({super.key});
 
@@ -773,7 +758,7 @@ class _CustomerTAccountScreenState extends State<CustomerTAccountScreen> {
     final noteCtrl = TextEditingController();
     String mode = 'Cash';
 
-    final res = await showDialog>(
+    final res = await showDialog(
       context: context,
       builder: (_) => StatefulBuilder(
         builder: (ctx, setS) => AlertDialog(
@@ -797,14 +782,18 @@ class _CustomerTAccountScreenState extends State<CustomerTAccountScreen> {
           actions: [
             TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
             ElevatedButton(
-              onPressed: () => Navigator.pop(ctx, {'amt': double.tryParse(amtCtrl.text.trim()) ?? 0.0, 'mode': mode, 'note': noteCtrl.text.trim()}),
+              onPressed: () => Navigator.pop(ctx, <String, Object?>{
+                'amt': double.tryParse(amtCtrl.text.trim()) ?? 0.0,
+                'mode': mode,
+                'note': noteCtrl.text.trim(),
+              }),
               child: const Text('Save & Receipt'),
             ),
           ],
         ),
       ),
     );
-    if (res == null) return;
+    if (res is! RowMap) return;
 
     final amt = _round2(_toDouble(res['amt']));
     if (amt <= 0) return;
@@ -887,13 +876,9 @@ class _CustomerTAccountScreenState extends State<CustomerTAccountScreen> {
                 Expanded(
                   child: Row(
                     children: [
-                      Expanded(
-                        child: _LedgerSide(title: 'CREDIT / JAMA', total: creditTotal, rows: _credits, field: 'credit', color: const Color(0xFF1B5E20)),
-                      ),
+                      Expanded(child: _LedgerSide(title: 'CREDIT / JAMA', total: creditTotal, rows: _credits, field: 'credit', color: const Color(0xFF1B5E20))),
                       const VerticalDivider(width: 1),
-                      Expanded(
-                        child: _LedgerSide(title: 'DEBIT / NAAM', total: debitTotal, rows: _debits, field: 'debit', color: const Color(0xFFB71C1C)),
-                      ),
+                      Expanded(child: _LedgerSide(title: 'DEBIT / NAAM', total: debitTotal, rows: _debits, field: 'debit', color: const Color(0xFFB71C1C))),
                     ],
                   ),
                 ),
@@ -944,7 +929,6 @@ class _LedgerSide extends StatelessWidget {
   }
 }
 
-// ---------------- MULTI-ITEM LINE BUILDER (SHARED BY D.O. & BILL) ----------------
 class _LineDraft {
   int itemId;
   String itemName;
@@ -976,7 +960,6 @@ class _LineDraft {
   double get lineTotal => _round2(qty * rate);
 }
 
-// ---------------- NEW D.O. (MULTI-ITEM + EDITABLE RATE) ----------------
 class NewDoScreen extends StatefulWidget {
   const NewDoScreen({super.key});
 
@@ -1091,8 +1074,7 @@ class _NewDoScreenState extends State<NewDoScreen> {
       appBar: AppBar(
         title: const Text('New D.O.'),
         actions: [
-          if (_items.isNotEmpty)
-            IconButton(icon: const Icon(Icons.add), onPressed: () => _addLineFromItem(_items.first)),
+          if (_items.isNotEmpty) IconButton(icon: const Icon(Icons.add), onPressed: () => _addLineFromItem(_items.first)),
         ],
       ),
       body: Column(
@@ -1202,11 +1184,7 @@ class _NewDoScreenState extends State<NewDoScreen> {
           ),
           Padding(
             padding: const EdgeInsets.all(12),
-            child: SizedBox(
-              width: double.infinity,
-              height: 48,
-              child: ElevatedButton(onPressed: _saveDo, child: Text('Save D.O. (₹${total.toStringAsFixed(2)})')),
-            ),
+            child: SizedBox(width: double.infinity, height: 48, child: ElevatedButton(onPressed: _saveDo, child: Text('Save D.O. (₹${total.toStringAsFixed(2)})'))),
           ),
         ],
       ),
@@ -1214,7 +1192,6 @@ class _NewDoScreenState extends State<NewDoScreen> {
   }
 }
 
-// ---------------- CREATE BILL (INV) (MULTI-ITEM + EDITABLE RATE) ----------------
 class CreateBillScreen extends StatefulWidget {
   const CreateBillScreen({super.key});
 
@@ -1424,7 +1401,6 @@ class _CreateBillScreenState extends State<CreateBillScreen> {
   }
 }
 
-// ---------------- WEEKLY DO -> BILL (STRICT CUSTOMER LOCK) ----------------
 class WeeklyDoToBillScreen extends StatefulWidget {
   const WeeklyDoToBillScreen({super.key});
 
@@ -1433,7 +1409,7 @@ class WeeklyDoToBillScreen extends StatefulWidget {
 }
 
 class _WeeklyDoToBillScreenState extends State<WeeklyDoToBillScreen> {
-  Map<int, List<RowMap>> _byCustomer = {};
+  Map<int, RowList> _byCustomer = {};
   Map<int, String> _names = {};
   final Set<int> _selectedCustomers = {};
 
@@ -1452,7 +1428,7 @@ class _WeeklyDoToBillScreenState extends State<WeeklyDoToBillScreen> {
       WHERE d.billed = 0 AND d.status != 'CANCELLED'
       ORDER BY d.id ASC
     ''');
-    final map = <int, List<RowMap>>{};
+    final map = <int, RowList>{};
     final names = <int, String>{};
     for (final r in rows) {
       final cid = _toInt(r['customer_id']);
@@ -1563,11 +1539,7 @@ class _WeeklyDoToBillScreenState extends State<WeeklyDoToBillScreen> {
           ),
           Padding(
             padding: const EdgeInsets.all(12),
-            child: SizedBox(
-              width: double.infinity,
-              height: 48,
-              child: ElevatedButton(onPressed: cids.isEmpty ? null : _mergeSelected, child: const Text('Merge Selected Customers')),
-            ),
+            child: SizedBox(width: double.infinity, height: 48, child: ElevatedButton(onPressed: cids.isEmpty ? null : _mergeSelected, child: const Text('Merge Selected Customers'))),
           ),
         ],
       ),
@@ -1575,7 +1547,6 @@ class _WeeklyDoToBillScreenState extends State<WeeklyDoToBillScreen> {
   }
 }
 
-// ---------------- REGISTERS (D.O. & INVOICE LISTS + CANCELLED TOGGLE) ----------------
 class RegistersScreen extends StatefulWidget {
   const RegistersScreen({super.key});
 
@@ -1658,7 +1629,7 @@ class _RegistersScreenState extends State<RegistersScreen> {
                     trailing: Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        Text('₹${_toDouble(r[_tab == 0 ? 'total_amount' : 'total_amount']).toStringAsFixed(2)}'),
+                        Text('₹${_toDouble(r['total_amount']).toStringAsFixed(2)}'),
                         if (_tab == 0 && r['status'] == 'PENDING' && _toInt(r['billed']) == 0)
                           IconButton(icon: const Icon(Icons.cancel_outlined), onPressed: () => _cancelDo(r)),
                       ],
@@ -1679,7 +1650,6 @@ class _RegistersScreenState extends State<RegistersScreen> {
   }
 }
 
-// ---------------- INVOICE COPY + WHATSAPP PDF SHARE ----------------
 class InvoiceCopyScreen extends StatefulWidget {
   final int invoiceId;
   const InvoiceCopyScreen({super.key, required this.invoiceId});
@@ -1801,7 +1771,6 @@ class _InvoiceCopyScreenState extends State<InvoiceCopyScreen> {
   }
 }
 
-// ---------------- PAYMENT RECEIPT (DIGITS + WORDS + SIGNATURE) ----------------
 class ReceiptPreviewScreen extends StatefulWidget {
   final int paymentId;
   const ReceiptPreviewScreen({super.key, required this.paymentId});
@@ -1837,10 +1806,10 @@ class _ReceiptPreviewScreenState extends State<ReceiptPreviewScreen> {
   }
 
   Future<Uint8List> _buildReceiptPdf() async {
-    final p = _payment!;
+    final pay = _payment!;
     final shop = _shop ?? {};
     final strokes = _decodeStrokes((shop['signature_json'] ?? '[]').toString());
-    final amt = _toDouble(p['amount']);
+    final amt = _toDouble(pay['amount']);
 
     final doc = pw.Document();
     doc.addPage(
@@ -1851,9 +1820,9 @@ class _ReceiptPreviewScreenState extends State<ReceiptPreviewScreen> {
           children: [
             pw.Text('${shop['shop_name'] ?? 'Kirana Khata'} - RECEIPT', style: pw.TextStyle(fontSize: 16, fontWeight: pw.FontWeight.bold)),
             pw.Divider(),
-            pw.Text('Receipt No: ${p['receipt_no']}'),
-            pw.Text('Date: ${_shortDate(p['created_at'])}'),
-            pw.Text('Customer: ${p['customer_name']}'),
+            pw.Text('Receipt No: ${pay['receipt_no']}'),
+            pw.Text('Date: ${_shortDate(pay['created_at'])}'),
+            pw.Text('Customer: ${pay['customer_name']}'),
             pw.SizedBox(height: 8),
             pw.Text('Amount: Rs. ${amt.toStringAsFixed(2)}', style: pw.TextStyle(fontSize: 14, fontWeight: pw.FontWeight.bold)),
             pw.Text('In Words: ${_amountInWords(amt)}'),
@@ -1881,23 +1850,23 @@ class _ReceiptPreviewScreenState extends State<ReceiptPreviewScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final p = _payment;
+    final pay = _payment;
     final strokes = _decodeStrokes((_shop?['signature_json'] ?? '[]').toString());
     return Scaffold(
       appBar: AppBar(
         title: const Text('Payment Receipt'),
         actions: [
-          if (p != null)
+          if (pay != null)
             IconButton(
               icon: const Icon(Icons.share),
               onPressed: () async {
                 final bytes = await _buildReceiptPdf();
-                await Printing.sharePdf(bytes: bytes, filename: '${p['receipt_no']}.pdf');
+                await Printing.sharePdf(bytes: bytes, filename: '${pay['receipt_no']}.pdf');
               },
             ),
         ],
       ),
-      body: p == null
+      body: pay == null
           ? const Center(child: CircularProgressIndicator())
           : Padding(
               padding: const EdgeInsets.all(16),
@@ -1907,12 +1876,12 @@ class _ReceiptPreviewScreenState extends State<ReceiptPreviewScreen> {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Text('RECEIPT ${p['receipt_no']}', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
-                      Text('Date: ${_shortDate(p['created_at'])}'),
-                      Text('Customer: ${p['customer_name']}'),
+                      Text('RECEIPT ${pay['receipt_no']}', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
+                      Text('Date: ${_shortDate(pay['created_at'])}'),
+                      Text('Customer: ${pay['customer_name']}'),
                       const Divider(),
-                      Text('Amount: ₹${_toDouble(p['amount']).toStringAsFixed(2)}', style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
-                      Text('In Words: ${_amountInWords(_toDouble(p['amount']))}'),
+                      Text('Amount: ₹${_toDouble(pay['amount']).toStringAsFixed(2)}', style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
+                      Text('In Words: ${_amountInWords(_toDouble(pay['amount']))}'),
                       const Spacer(),
                       Align(
                         alignment: Alignment.centerRight,
@@ -1937,7 +1906,6 @@ class _ReceiptPreviewScreenState extends State<ReceiptPreviewScreen> {
   }
 }
 
-// ---------------- AREA PENDING A4 PDF (3-COLUMN GRID + AS-ON DATE) ----------------
 class AreaPendingScreen extends StatefulWidget {
   const AreaPendingScreen({super.key});
 
@@ -1950,7 +1918,7 @@ class _AreaPendingScreenState extends State<AreaPendingScreen> {
   List<String> _areas = ['ALL'];
   DateTime _asOnDate = DateTime.now();
   bool _showZeroSample = false;
-  List> _cards = [];
+  CardList _cards = [];
 
   @override
   void initState() {
@@ -1969,7 +1937,7 @@ class _AreaPendingScreenState extends State<AreaPendingScreen> {
         : await db.query('customers', where: 'area = ?', whereArgs: [_selectedArea], orderBy: 'name ASC');
 
     final endIso = DateTime(_asOnDate.year, _asOnDate.month, _asOnDate.day, 23, 59, 59).toIso8601String();
-    final built = >[];
+    final CardList built = [];
 
     for (final c in custs) {
       final cid = _toInt(c['id']);
@@ -1982,17 +1950,13 @@ class _AreaPendingScreenState extends State<AreaPendingScreen> {
       final sum = _round2(invs.fold<double>(0, (s, r) => s + _toDouble(r['pending_amount'])));
       final bal = sum > 0 ? sum : _toDouble(c['balance']);
       if (bal <= 0 && !_showZeroSample) continue;
-      built.add({
-        'name': c['name'].toString(),
-        'total': bal,
-        'bills': invs
-            .map((r) => '${_toDouble(r['pending_amount']).toStringAsFixed(0)} - ${_shortDate(r['created_at'])}')
-            .toList(),
-      });
+      final BillLines bills = invs.map((r) => '${_toDouble(r['pending_amount']).toStringAsFixed(0)} - ${_shortDate(r['created_at'])}').toList();
+      built.add({'name': c['name'].toString(), 'total': bal, 'bills': bills});
     }
 
     if (built.isEmpty && _showZeroSample) {
-      built.add({'name': 'SAMPLE CUSTOMER (0 BAL)', 'total': 0.0, 'bills': <String>[]});
+      final BillLines emptyBills = [];
+      built.add({'name': 'SAMPLE CUSTOMER (0 BAL)', 'total': 0.0, 'bills': emptyBills});
     }
 
     if (mounted) {
@@ -2023,7 +1987,7 @@ class _AreaPendingScreenState extends State<AreaPendingScreen> {
             spacing: 10,
             runSpacing: 10,
             children: _cards.map((c) {
-              final bills = (c['bills'] as List<String>);
+              final bills = (c['bills'] as BillLines);
               return pw.Container(
                 width: 165,
                 padding: const pw.EdgeInsets.all(8),
@@ -2034,8 +1998,7 @@ class _AreaPendingScreenState extends State<AreaPendingScreen> {
                     pw.Text(c['name'].toString().toUpperCase(), style: pw.TextStyle(fontWeight: pw.FontWeight.bold, fontSize: 10)),
                     pw.Text('TOTAL PENDING - ${_toDouble(c['total']).toStringAsFixed(0)}', style: const pw.TextStyle(fontSize: 9)),
                     pw.SizedBox(height: 4),
-                    for (int i = 0; i < bills.length; i++)
-                      pw.Text('${i + 1}. ${bills[i]}', style: const pw.TextStyle(fontSize: 8.5)),
+                    for (int i = 0; i < bills.length; i++) pw.Text('${i + 1}. ${bills[i]}', style: const pw.TextStyle(fontSize: 8.5)),
                   ],
                 ),
               );
@@ -2127,7 +2090,7 @@ class _AreaPendingScreenState extends State<AreaPendingScreen> {
               itemCount: _cards.length,
               itemBuilder: (_, i) {
                 final c = _cards[i];
-                final bills = (c['bills'] as List<String>);
+                final bills = (c['bills'] as BillLines);
                 return Card(
                   child: Padding(
                     padding: const EdgeInsets.all(6),
@@ -2151,7 +2114,6 @@ class _AreaPendingScreenState extends State<AreaPendingScreen> {
   }
 }
 
-// ---------------- HELPERS ----------------
 double _toDouble(Object? v) => v is num ? v.toDouble() : double.tryParse(v?.toString() ?? '') ?? 0.0;
 int _toInt(Object? v) => v is int ? v : (v is num ? v.toInt() : int.tryParse(v?.toString() ?? '') ?? 0);
 double _round2(double v) => double.parse(v.toStringAsFixed(2));
