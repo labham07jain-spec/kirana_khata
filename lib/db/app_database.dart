@@ -1,44 +1,42 @@
-import 'package:path/path.dart';
+import 'package:path/path.dart' as p;
 import 'package:sqflite/sqflite.dart';
-
-double round2(double v) => double.parse(v.toStringAsFixed(2));
 
 class AppDatabase {
   AppDatabase._();
   static final AppDatabase instance = AppDatabase._();
+
   Database? _db;
 
   Future<Database> get db async {
     if (_db != null) return _db!;
-    final dbPath = await getDatabasesPath();
-    _db = await openDatabase(
-      join(dbPath, 'kirana_khata.db'),
-      version: 1,
-      onCreate: _onCreate,
-    );
+    _db = await _initDb();
     return _db!;
+  }
+
+  Future<Database> _initDb() async {
+    final dbPath = await getDatabasesPath();
+    final path = p.join(dbPath, 'kirana_khata.db');
+
+    return openDatabase(
+      path,
+      version: 2,
+      onCreate: _onCreate,
+      onUpgrade: _onUpgrade,
+    );
   }
 
   Future<void> _onCreate(Database db, int version) async {
     await db.execute('''
-      CREATE TABLE settings (
-        key TEXT PRIMARY KEY,
-        value TEXT NOT NULL
-      )
-    ''');
-    await db.insert('settings', {'key': 'shop_name', 'value': 'Kirana Store'});
-    await db.insert('settings', {'key': 'inv_seq', 'value': '1'});
-    await db.insert('settings', {'key': 'do_seq', 'value': '1'});
-
-    await db.execute('''
       CREATE TABLE items (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
-        name TEXT NOT NULL UNIQUE COLLATE NOCASE,
-        unit TEXT NOT NULL,
-        default_rate REAL NOT NULL,
-        stock_qty REAL NOT NULL DEFAULT 0,
-        low_stock_alert REAL NOT NULL DEFAULT 5,
-        is_active INTEGER NOT NULL DEFAULT 1
+        name TEXT NOT NULL,
+        base_unit TEXT NOT NULL DEFAULT 'kg',
+        pack_label TEXT NOT NULL DEFAULT 'Bori',
+        pack_size REAL NOT NULL DEFAULT 0,
+        rate_per_base REAL NOT NULL DEFAULT 0,
+        pack_rate REAL,
+        stock_base REAL NOT NULL DEFAULT 0,
+        created_at TEXT NOT NULL
       )
     ''');
 
@@ -46,260 +44,88 @@ class AppDatabase {
       CREATE TABLE customers (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         name TEXT NOT NULL,
-        phone TEXT,
-        area TEXT NOT NULL,
-        note TEXT,
-        opening_balance REAL NOT NULL DEFAULT 0,
-        credit_limit REAL,
-        is_active INTEGER NOT NULL DEFAULT 1
-      )
-    ''');
-
-    await db.execute('''
-      CREATE TABLE customer_item_rates (
-        customer_id INTEGER NOT NULL,
-        item_id INTEGER NOT NULL,
-        rate REAL NOT NULL,
-        PRIMARY KEY (customer_id, item_id)
+        phone TEXT NOT NULL DEFAULT '',
+        area TEXT NOT NULL DEFAULT '',
+        balance REAL NOT NULL DEFAULT 0,
+        created_at TEXT NOT NULL
       )
     ''');
 
     await db.execute('''
       CREATE TABLE delivery_orders (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
-        do_no TEXT NOT NULL UNIQUE,
         customer_id INTEGER NOT NULL,
-        do_date TEXT NOT NULL,
-        total_amount REAL NOT NULL,
         status TEXT NOT NULL DEFAULT 'PENDING',
-        converted_bill_id INTEGER
+        billed INTEGER NOT NULL DEFAULT 0,
+        total_amount REAL NOT NULL DEFAULT 0,
+        created_at TEXT NOT NULL,
+        FOREIGN KEY (customer_id) REFERENCES customers(id)
       )
     ''');
 
     await db.execute('''
-      CREATE TABLE do_items (
+      CREATE TABLE delivery_order_items (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         do_id INTEGER NOT NULL,
         item_id INTEGER NOT NULL,
-        item_name TEXT NOT NULL,
-        unit TEXT NOT NULL,
-        qty REAL NOT NULL,
-        rate REAL NOT NULL,
-        subtotal REAL NOT NULL
+        sold_unit TEXT NOT NULL,
+        entered_qty REAL NOT NULL,
+        pack_size_snapshot REAL NOT NULL DEFAULT 0,
+        qty_base REAL NOT NULL,
+        rate_snapshot REAL NOT NULL,
+        line_total REAL NOT NULL,
+        FOREIGN KEY (do_id) REFERENCES delivery_orders(id) ON DELETE CASCADE,
+        FOREIGN KEY (item_id) REFERENCES items(id)
       )
     ''');
 
     await db.execute('''
-      CREATE TABLE bills (
+      CREATE TABLE invoices (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
-        bill_no TEXT NOT NULL UNIQUE,
+        invoice_no TEXT NOT NULL,
         customer_id INTEGER NOT NULL,
-        bill_date TEXT NOT NULL,
-        total_amount REAL NOT NULL,
+        source TEXT NOT NULL DEFAULT 'DIRECT',
+        total_amount REAL NOT NULL DEFAULT 0,
         paid_amount REAL NOT NULL DEFAULT 0,
-        status TEXT NOT NULL DEFAULT 'UNPAID',
-        payment_mode TEXT NOT NULL,
-        source_type TEXT NOT NULL
+        pending_amount REAL NOT NULL DEFAULT 0,
+        created_at TEXT NOT NULL,
+        FOREIGN KEY (customer_id) REFERENCES customers(id)
       )
     ''');
 
     await db.execute('''
-      CREATE TABLE bill_items (
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        bill_id INTEGER NOT NULL,
-        item_id INTEGER NOT NULL,
-        item_name TEXT NOT NULL,
-        unit TEXT NOT NULL,
-        qty REAL NOT NULL,
-        rate REAL NOT NULL,
-        subtotal REAL NOT NULL
-      )
-    ''');
-
-    await db.execute('''
-      CREATE TABLE payments (
+      CREATE TABLE ledger_entries (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         customer_id INTEGER NOT NULL,
-        pay_date TEXT NOT NULL,
-        amount REAL NOT NULL,
-        mode TEXT NOT NULL,
-        note TEXT
-      )
-    ''');
-
-    await db.execute('''
-      CREATE TABLE payment_allocations (
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        payment_id INTEGER NOT NULL,
-        bill_id INTEGER NOT NULL,
-        allocated_amount REAL NOT NULL
+        entry_type TEXT NOT NULL,
+        ref_id INTEGER,
+        debit REAL NOT NULL DEFAULT 0,
+        credit REAL NOT NULL DEFAULT 0,
+        note TEXT NOT NULL DEFAULT '',
+        created_at TEXT NOT NULL,
+        FOREIGN KEY (customer_id) REFERENCES customers(id)
       )
     ''');
   }
 
-  Future<String> _nextNumber(Transaction txn, String seqKey, String prefix) async {
-    final rows = await txn.query('settings', where: 'key = ?', whereArgs: [seqKey]);
-    final current = int.parse(rows.first['value'] as String);
-    await txn.update(
-      'settings',
-      {'value': (current + 1).toString()},
-      where: 'key = ?',
-      whereArgs: [seqKey],
-    );
-    return '$prefix-${current.toString().padLeft(3, '0')}';
+  Future<void> _onUpgrade(Database db, int oldVersion, int newVersion) async {
+    if (oldVersion < 2) {
+      await _safeAddColumn(db, 'items', "base_unit TEXT NOT NULL DEFAULT 'kg'");
+      await _safeAddColumn(db, 'items', "pack_label TEXT NOT NULL DEFAULT 'Bori'");
+      await _safeAddColumn(db, 'items', 'pack_size REAL NOT NULL DEFAULT 0');
+      await _safeAddColumn(db, 'items', 'rate_per_base REAL NOT NULL DEFAULT 0');
+      await _safeAddColumn(db, 'items', 'pack_rate REAL');
+      await _safeAddColumn(db, 'items', 'stock_base REAL NOT NULL DEFAULT 0');
+      await _safeAddColumn(db, 'customers', "phone TEXT NOT NULL DEFAULT ''");
+      await _safeAddColumn(db, 'customers', "area TEXT NOT NULL DEFAULT ''");
+    }
   }
 
-  /// D.O. banate hi stock deduct hoga; Ledger debit nahi hoga.
-  Future<int> createDeliveryOrder({
-    required int customerId,
-    required String dateDdMmYyyy,
-    required List<Map<String, dynamic>> lines,
-  }) async {
-    final database = await db;
-    return database.transaction((txn) async {
-      final doNo = await _nextNumber(txn, 'do_seq', 'DO');
-      double total = 0;
-      for (final l in lines) {
-        total += round2((l['qty'] as double) * (l['rate'] as double));
-      }
-      final doId = await txn.insert('delivery_orders', {
-        'do_no': doNo,
-        'customer_id': customerId,
-        'do_date': dateDdMmYyyy,
-        'total_amount': round2(total),
-        'status': 'PENDING',
-      });
-      for (final l in lines) {
-        final qty = l['qty'] as double;
-        final rate = round2(l['rate'] as double);
-        await txn.insert('do_items', {
-          'do_id': doId,
-          'item_id': l['item_id'],
-          'item_name': l['item_name'],
-          'unit': l['unit'],
-          'qty': qty,
-          'rate': rate,
-          'subtotal': round2(qty * rate),
-        });
-        await txn.rawUpdate(
-          'UPDATE items SET stock_qty = stock_qty - ? WHERE id = ?',
-          [qty, l['item_id']],
-        );
-      }
-      return doId;
-    });
-  }
-
-  /// Weekly D.O. -> 1 Final Bill (Stock dobara nahi katega!)
-  Future<int?> mergeAllPendingDOsToBill({
-    required int customerId,
-    required String billDateDdMmYyyy,
-  }) async {
-    final database = await db;
-    return database.transaction((txn) async {
-      final pendingDos = await txn.query(
-        'delivery_orders',
-        where: "customer_id = ? AND status = 'PENDING'",
-        whereArgs: [customerId],
-        orderBy: 'id ASC',
-      );
-      if (pendingDos.isEmpty) return null;
-
-      final billNo = await _nextNumber(txn, 'inv_seq', 'INV');
-      double total = 0;
-      for (final d in pendingDos) {
-        total += (d['total_amount'] as num).toDouble();
-      }
-      total = round2(total);
-
-      final billId = await txn.insert('bills', {
-        'bill_no': billNo,
-        'customer_id': customerId,
-        'bill_date': billDateDdMmYyyy,
-        'total_amount': total,
-        'paid_amount': 0,
-        'status': 'UNPAID',
-        'payment_mode': 'UDHAR',
-        'source_type': 'DO_MERGED',
-      });
-
-      for (final d in pendingDos) {
-        final doId = d['id'] as int;
-        final items = await txn.query('do_items', where: 'do_id = ?', whereArgs: [doId]);
-        for (final it in items) {
-          await txn.insert('bill_items', {
-            'bill_id': billId,
-            'item_id': it['item_id'],
-            'item_name': it['item_name'],
-            'unit': it['unit'],
-            'qty': it['qty'],
-            'rate': it['rate'],
-            'subtotal': it['subtotal'],
-          });
-        }
-        await txn.update(
-          'delivery_orders',
-          {'status': 'CONVERTED', 'converted_bill_id': billId},
-          where: 'id = ?',
-          whereArgs: [doId],
-        );
-      }
-      return billId;
-    });
-  }
-
-  /// Payment entry + Automatic FIFO allocation (sabse purana unpaid bill pehle clear hoga)
-  Future<int> recordPaymentFIFO({
-    required int customerId,
-    required String payDateDdMmYyyy,
-    required double amount,
-    required String mode,
-    String? note,
-  }) async {
-    final database = await db;
-    return database.transaction((txn) async {
-      final paymentId = await txn.insert('payments', {
-        'customer_id': customerId,
-        'pay_date': payDateDdMmYyyy,
-        'amount': round2(amount),
-        'mode': mode,
-        'note': note ?? '',
-      });
-
-      double remaining = round2(amount);
-      final unpaidBills = await txn.query(
-        'bills',
-        where: "customer_id = ? AND status != 'PAID'",
-        whereArgs: [customerId],
-        orderBy: 'id ASC',
-      );
-
-      for (final b in unpaidBills) {
-        if (remaining <= 0) break;
-        final billId = b['id'] as int;
-        final total = (b['total_amount'] as num).toDouble();
-        final paid = (b['paid_amount'] as num).toDouble();
-        final due = round2(total - paid);
-        if (due <= 0) continue;
-
-        final alloc = remaining >= due ? due : remaining;
-        final newPaid = round2(paid + alloc);
-        final newStatus = newPaid >= total ? 'PAID' : 'PARTIAL';
-
-        await txn.insert('payment_allocations', {
-          'payment_id': paymentId,
-          'bill_id': billId,
-          'allocated_amount': alloc,
-        });
-        await txn.update(
-          'bills',
-          {'paid_amount': newPaid, 'status': newStatus},
-          where: 'id = ?',
-          whereArgs: [billId],
-        );
-        remaining = round2(remaining - alloc);
-      }
-      return paymentId;
-    });
+  Future<void> _safeAddColumn(Database db, String table, String columnDef) async {
+    try {
+      await db.execute('ALTER TABLE $table ADD COLUMN $columnDef');
+    } catch (_) {
+      // Column already exists
+    }
   }
 }
