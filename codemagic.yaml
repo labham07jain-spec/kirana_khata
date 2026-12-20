@@ -11,6 +11,16 @@ workflows:
           if [ ! -d "android" ]; then
             flutter create . --platforms=android --project-name=kirana_khata
           fi
+      - name: Set Android compileSdk to 37
+        script: |
+          if [ -f "android/app/build.gradle.kts" ]; then
+            sed -i -E 's/compileSdk[[:space:]]*(=|[[:space:]])[[:space:]]*(flutter\.compileSdkVersion|[0-9]+)/compileSdk = 37/g' android/app/build.gradle.kts
+            sed -i -E 's/compileSdkVersion[[:space:]]*(flutter\.compileSdkVersion|[0-9]+)/compileSdk = 37/g' android/app/build.gradle.kts
+          fi
+          if [ -f "android/app/build.gradle" ]; then
+            sed -i -E 's/compileSdkVersion[[:space:]]+(flutter\.compileSdkVersion|[0-9]+)/compileSdkVersion 37/g' android/app/build.gradle
+            sed -i -E 's/compileSdk[[:space:]]*=[[:space:]]*(flutter\.compileSdkVersion|[0-9]+)/compileSdk = 37/g' android/app/build.gradle
+          fi
       - name: Install dependencies
         script: flutter pub get
       - name: Build Release APK
