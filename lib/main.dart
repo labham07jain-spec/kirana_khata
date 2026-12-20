@@ -1,6 +1,9 @@
 import 'package:flutter/material.dart';
 import 'db/app_database.dart';
 
+typedef RowMap = Map<String, Object?>;
+typedef RowList = List<RowMap>;
+
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
   await AppDatabase.instance.db;
@@ -77,9 +80,7 @@ class _HomeDashboardScreenState extends State<HomeDashboardScreen> {
         );
         doCount = _toInt(rows.first['cnt']);
       }
-    } catch (_) {
-      // Keep safe defaults if schema differs slightly
-    }
+    } catch (_) {}
 
     if (!mounted) return;
     setState(() {
@@ -257,7 +258,6 @@ class _TileCard extends StatelessWidget {
   }
 }
 
-// ---------------- ITEMS & STOCK ----------------
 class ItemsStockScreen extends StatefulWidget {
   const ItemsStockScreen({super.key});
 
@@ -269,7 +269,7 @@ class _ItemsStockScreenState extends State<ItemsStockScreen> {
   final _nameCtrl = TextEditingController();
   final _rateCtrl = TextEditingController();
   final _stockCtrl = TextEditingController();
-  List> _items = [];
+  RowList _items = [];
 
   @override
   void initState() {
@@ -279,14 +279,9 @@ class _ItemsStockScreenState extends State<ItemsStockScreen> {
 
   Future<void> _load() async {
     final db = await AppDatabase.instance.db;
-    await db.execute('''
-      CREATE TABLE IF NOT EXISTS items (
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        name TEXT NOT NULL,
-        rate REAL NOT NULL DEFAULT 0,
-        stock REAL NOT NULL DEFAULT 0
-      )
-    ''');
+    await db.execute(
+      'CREATE TABLE IF NOT EXISTS items (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, rate REAL NOT NULL DEFAULT 0, stock REAL NOT NULL DEFAULT 0)',
+    );
     final rows = await db.query('items', orderBy: 'name ASC');
     if (mounted) setState(() => _items = rows);
   }
@@ -367,7 +362,6 @@ class _ItemsStockScreenState extends State<ItemsStockScreen> {
   }
 }
 
-// ---------------- CUSTOMER LEDGER ----------------
 class CustomerLedgerScreen extends StatefulWidget {
   const CustomerLedgerScreen({super.key});
 
@@ -378,7 +372,7 @@ class CustomerLedgerScreen extends StatefulWidget {
 class _CustomerLedgerScreenState extends State<CustomerLedgerScreen> {
   final _nameCtrl = TextEditingController();
   final _areaCtrl = TextEditingController(text: 'Tendukheda');
-  List> _customers = [];
+  RowList _customers = [];
 
   @override
   void initState() {
@@ -388,14 +382,9 @@ class _CustomerLedgerScreenState extends State<CustomerLedgerScreen> {
 
   Future<void> _load() async {
     final db = await AppDatabase.instance.db;
-    await db.execute('''
-      CREATE TABLE IF NOT EXISTS customers (
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        name TEXT NOT NULL,
-        area TEXT NOT NULL DEFAULT 'Tendukheda',
-        balance REAL NOT NULL DEFAULT 0
-      )
-    ''');
+    await db.execute(
+      "CREATE TABLE IF NOT EXISTS customers (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, area TEXT NOT NULL DEFAULT 'Tendukheda', balance REAL NOT NULL DEFAULT 0)",
+    );
     final rows = await db.query('customers', orderBy: 'name ASC');
     if (mounted) setState(() => _customers = rows);
   }
@@ -410,7 +399,7 @@ class _CustomerLedgerScreenState extends State<CustomerLedgerScreen> {
     await _load();
   }
 
-  Future<void> _receivePayment(Map<String, Object?> customer) async {
+  Future<void> _receivePayment(RowMap customer) async {
     final ctrl = TextEditingController();
     final amt = await showDialog<double>(
       context: context,
@@ -485,7 +474,6 @@ class _CustomerLedgerScreenState extends State<CustomerLedgerScreen> {
   }
 }
 
-// ---------------- NEW D.O. ----------------
 class NewDoScreen extends StatefulWidget {
   const NewDoScreen({super.key});
 
@@ -497,8 +485,8 @@ class _NewDoScreenState extends State<NewDoScreen> {
   int? _customerId;
   int? _itemId;
   final _qtyCtrl = TextEditingController(text: '1');
-  List> _customers = [];
-  List> _items = [];
+  RowList _customers = [];
+  RowList _items = [];
 
   @override
   void initState() {
@@ -508,17 +496,9 @@ class _NewDoScreenState extends State<NewDoScreen> {
 
   Future<void> _load() async {
     final db = await AppDatabase.instance.db;
-    await db.execute('''
-      CREATE TABLE IF NOT EXISTS delivery_orders (
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        customer_id INTEGER NOT NULL,
-        item_id INTEGER NOT NULL,
-        qty REAL NOT NULL,
-        amount REAL NOT NULL,
-        status TEXT NOT NULL DEFAULT 'PENDING',
-        billed INTEGER NOT NULL DEFAULT 0
-      )
-    ''');
+    await db.execute(
+      "CREATE TABLE IF NOT EXISTS delivery_orders (id INTEGER PRIMARY KEY AUTOINCREMENT, customer_id INTEGER NOT NULL, item_id INTEGER NOT NULL, qty REAL NOT NULL, amount REAL NOT NULL, status TEXT NOT NULL DEFAULT 'PENDING', billed INTEGER NOT NULL DEFAULT 0)",
+    );
     final c = await db.query('customers');
     final it = await db.query('items');
     if (mounted) {
@@ -572,19 +552,19 @@ class _NewDoScreenState extends State<NewDoScreen> {
         child: Column(
           children: [
             DropdownButtonFormField<int>(
-              value: _customerId,
+              initialValue: _customerId,
               decoration: const InputDecoration(labelText: 'Customer'),
               items: _customers
-                  .map((c) => DropdownMenuItem(value: _toInt(c['id']), child: Text('${c['name']}')))
+                  .map((c) => DropdownMenuItem<int>(value: _toInt(c['id']), child: Text('${c['name']}')))
                   .toList(),
               onChanged: (v) => setState(() => _customerId = v),
             ),
             const SizedBox(height: 12),
             DropdownButtonFormField<int>(
-              value: _itemId,
+              initialValue: _itemId,
               decoration: const InputDecoration(labelText: 'Item'),
               items: _items
-                  .map((it) => DropdownMenuItem(value: _toInt(it['id']), child: Text('${it['name']}')))
+                  .map((it) => DropdownMenuItem<int>(value: _toInt(it['id']), child: Text('${it['name']}')))
                   .toList(),
               onChanged: (v) => setState(() => _itemId = v),
             ),
@@ -606,7 +586,6 @@ class _NewDoScreenState extends State<NewDoScreen> {
   }
 }
 
-// ---------------- WEEKLY DO -> BILL ----------------
 class WeeklyDoToBillScreen extends StatefulWidget {
   const WeeklyDoToBillScreen({super.key});
 
@@ -615,7 +594,7 @@ class WeeklyDoToBillScreen extends StatefulWidget {
 }
 
 class _WeeklyDoToBillScreenState extends State<WeeklyDoToBillScreen> {
-  List> _pendingDos = [];
+  RowList _pendingDos = [];
 
   @override
   void initState() {
@@ -625,12 +604,9 @@ class _WeeklyDoToBillScreenState extends State<WeeklyDoToBillScreen> {
 
   Future<void> _load() async {
     final db = await AppDatabase.instance.db;
-    final rows = await db.rawQuery('''
-      SELECT d.id, d.customer_id, d.amount, c.name AS customer_name
-      FROM delivery_orders d
-      LEFT JOIN customers c ON c.id = d.customer_id
-      WHERE d.billed = 0
-    ''');
+    final rows = await db.rawQuery(
+      'SELECT d.id, d.customer_id, d.amount, c.name AS customer_name FROM delivery_orders d LEFT JOIN customers c ON c.id = d.customer_id WHERE d.billed = 0',
+    );
     if (mounted) setState(() => _pendingDos = rows);
   }
 
@@ -693,7 +669,6 @@ class _WeeklyDoToBillScreenState extends State<WeeklyDoToBillScreen> {
   }
 }
 
-// ---------------- CREATE BILL (INV) ----------------
 class CreateBillScreen extends StatefulWidget {
   const CreateBillScreen({super.key});
 
@@ -704,7 +679,7 @@ class CreateBillScreen extends StatefulWidget {
 class _CreateBillScreenState extends State<CreateBillScreen> {
   int? _customerId;
   final _amtCtrl = TextEditingController();
-  List> _customers = [];
+  RowList _customers = [];
 
   @override
   void initState() {
@@ -752,10 +727,10 @@ class _CreateBillScreenState extends State<CreateBillScreen> {
         child: Column(
           children: [
             DropdownButtonFormField<int>(
-              value: _customerId,
+              initialValue: _customerId,
               decoration: const InputDecoration(labelText: 'Customer'),
               items: _customers
-                  .map((c) => DropdownMenuItem(value: _toInt(c['id']), child: Text('${c['name']}')))
+                  .map((c) => DropdownMenuItem<int>(value: _toInt(c['id']), child: Text('${c['name']}')))
                   .toList(),
               onChanged: (v) => setState(() => _customerId = v),
             ),
@@ -777,7 +752,6 @@ class _CreateBillScreenState extends State<CreateBillScreen> {
   }
 }
 
-// ---------------- AREA PENDING A4 ----------------
 class AreaPendingScreen extends StatefulWidget {
   const AreaPendingScreen({super.key});
 
@@ -788,7 +762,7 @@ class AreaPendingScreen extends StatefulWidget {
 class _AreaPendingScreenState extends State<AreaPendingScreen> {
   String _selectedArea = 'Tendukheda';
   final _areas = const ['Tendukheda', 'Kareli', 'Narsinghpur'];
-  List> _rows = [];
+  RowList _rows = [];
 
   @override
   void initState() {
