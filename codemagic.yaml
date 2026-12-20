@@ -11,7 +11,7 @@ workflows:
           if [ ! -d "android" ]; then
             flutter create . --platforms=android --project-name=kirana_khata
           fi
-      - name: Force compileSdk 37 on app and plugins
+      - name: Force compileSdk 37 safely
         script: |
           python3 - <<'PY'
           import pathlib, re
@@ -20,36 +20,43 @@ workflows:
           if not root.exists():
               raise SystemExit(0)
 
-          for p in root.rglob("build.gradle*"):
+          for p in root.rglob("build.gradle.kts"):
               text = p.read_text(encoding="utf-8", errors="ignore")
               orig = text
-              text = re.sub(r"compileSdk\s*=\s*[^\s\r\n]+", "compileSdk = 37", text)
-              text = re.sub(r"compileSdkVersion\s+[^\s\r\n]+", "compileSdkVersion 37", text)
-              text = re.sub(r"compileSdk\s+[^\s\r\n]+", "compileSdk 37", text)
+              text = re.sub(r"compileSdk\s*=\s*[^\s\r\n;]+", "compileSdk = 37", text)
+              text = re.sub(r"compileSdk\s+37\s+37", "compileSdk = 37", text)
               if text != orig:
                   p.write_text(text, encoding="utf-8")
-                  print("Patched:", p)
+                  print("Patched KTS:", p)
 
-          settings_kts = root / "settings.gradle.kts"
-          settings_groovy = root / "settings.gradle"
-          hook = """
-          gradle.beforeProject {
-              if (project.hasProperty("android")) {
-                  project.extensions.configure<com.android.build.gradle.BaseExtension>("android") {
-                      compileSdkVersion(37)
+          for p in root.rglob("build.gradle"):
+              text = p.read_text(encoding="utf-8", errors="ignore")
+              orig = text
+              text = re.sub(r"compileSdkVersion\s+[^\s\r\n;]+", "compileSdkVersion 37", text)
+              text = re.sub(r"compileSdk\s+[^\s\r\n;]+", "compileSdk 37", text)
+              if text != orig:
+                  p.write_text(text, encoding="utf-8")
+                  print("Patched Groovy:", p)
+
+          init_script = pathlib.Path("/tmp/init_compile_sdk.gradle")
+          init_script.write_text("""
+          gradle.beforeProject { project ->
+              project.afterEvaluate {
+                  if (project.hasProperty("android")) {
+                      def androidExt = project.extensions.findByName("android")
+                      if (androidExt != null && androidExt.hasProperty("compileSdkVersion")) {
+                          try {
+                              androidExt.compileSdkVersion = 37
+                          } catch (Exception ignored) {}
+                      }
                   }
               }
           }
-          """
-          if settings_kts.exists():
-              t = settings_kts.read_text(encoding="utf-8", errors="ignore")
-              if "compileSdkVersion(37)" not in t:
-                  settings_kts.write_text(t + "\n" + hook, encoding="utf-8")
-                  print("Patched settings.gradle.kts")
+          """, encoding="utf-8")
           PY
       - name: Install dependencies
         script: flutter pub get
       - name: Build Release APK
-        script: flutter build apk --release
+        script: flutter build apk --release -- -Porg.gradle.jvmargs=-Xmx4g
     artifacts:
       - build/app/outputs/flutter-apk/*.apk
