@@ -13,33 +13,23 @@ workflows:
           if [ ! -d "android" ]; then
             flutter create . --platforms=android --project-name=kirana_khata
           fi
-      - name: Force compileSdk 37 safely
+      - name: Configure Gradle init script for all plugins
         script: |
-          python3 - <<'PY'
-          import pathlib, re
-
-          root = pathlib.Path("android")
-          if not root.exists():
-              raise SystemExit(0)
-
-          for p in root.rglob("build.gradle.kts"):
-              text = p.read_text(encoding="utf-8", errors="ignore")
-              orig = text
-              text = re.sub(r"compileSdk\s*=\s*[^\s\r\n;]+", "compileSdk = 37", text)
-              text = re.sub(r"compileSdk\s+37\s+37", "compileSdk = 37", text)
-              if text != orig:
-                  p.write_text(text, encoding="utf-8")
-                  print("Patched KTS:", p)
-
-          for p in root.rglob("build.gradle"):
-              text = p.read_text(encoding="utf-8", errors="ignore")
-              orig = text
-              text = re.sub(r"compileSdkVersion\s+[^\s\r\n;]+", "compileSdkVersion 37", text)
-              text = re.sub(r"compileSdk\s+[^\s\r\n;]+", "compileSdk 37", text)
-              if text != orig:
-                  p.write_text(text, encoding="utf-8")
-                  print("Patched Groovy:", p)
-          PY
+          mkdir -p ~/.gradle/init.d
+          cat <<'EOF' > ~/.gradle/init.d/fix_sdk.gradle
+          gradle.beforeProject { project ->
+              project.plugins.withId("com.android.application") {
+                  project.android {
+                      compileSdk 36
+                  }
+              }
+              project.plugins.withId("com.android.library") {
+                  project.android {
+                      compileSdk 36
+                  }
+              }
+          }
+          EOF
       - name: Install dependencies
         script: flutter pub get
       - name: Build Release APK
