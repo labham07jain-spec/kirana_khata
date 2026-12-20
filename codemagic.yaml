@@ -13,23 +13,59 @@ workflows:
           if [ ! -d "android" ]; then
             flutter create . --platforms=android --project-name=kirana_khata
           fi
-      - name: Configure Gradle init script for all plugins
+      - name: Force compileSdk 36 on app and all plugins
         script: |
           mkdir -p ~/.gradle/init.d
           cat <<'EOF' > ~/.gradle/init.d/fix_sdk.gradle
+          def targetSdkCompile = 36
+
           gradle.beforeProject { project ->
               project.plugins.withId("com.android.application") {
-                  project.android {
-                      compileSdk 36
-                  }
+                  try {
+                      project.android.compileSdk = targetSdkCompile
+                  } catch (Throwable ignored) {}
               }
               project.plugins.withId("com.android.library") {
-                  project.android {
-                      compileSdk 36
+                  try {
+                      project.android.compileSdk = targetSdkCompile
+                  } catch (Throwable ignored) {}
+              }
+          }
+
+          gradle.projectsEvaluated {
+              gradle.rootProject.allprojects { project ->
+                  def androidExt = project.extensions.findByName("android")
+                  if (androidExt != null) {
+                      try {
+                          androidExt.compileSdk = targetSdkCompile
+                      } catch (Throwable ignored) {}
+                      try {
+                          androidExt.compileSdkVersion(targetSdkCompile)
+                      } catch (Throwable ignored) {}
                   }
               }
           }
           EOF
+
+          python3 - <<'PY'
+          import pathlib, re
+
+          root = pathlib.Path("android")
+          if root.exists():
+              for p in root.rglob("build.gradle.kts"):
+                  t = p.read_text(encoding="utf-8", errors="ignore")
+                  t2 = re.sub(r"compileSdk\s*=\s*[^\s\r\n;]+", "compileSdk = 36", t)
+                  t2 = re.sub(r"compileSdk\s+\d+(?:\s+\d+)?", "compileSdk = 36", t2)
+                  if t2 != t:
+                      p.write_text(t2, encoding="utf-8")
+
+              for p in root.rglob("build.gradle"):
+                  t = p.read_text(encoding="utf-8", errors="ignore")
+                  t2 = re.sub(r"compileSdkVersion\s+[^\s\r\n;]+", "compileSdkVersion 36", t)
+                  t2 = re.sub(r"compileSdk\s*=?\s*[^\s\r\n;]+", "compileSdk 36", t2)
+                  if t2 != t:
+                      p.write_text(t2, encoding="utf-8")
+          PY
       - name: Install dependencies
         script: flutter pub get
       - name: Build Release APK
