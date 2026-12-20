@@ -19,7 +19,7 @@ class AppDatabase {
 
     return openDatabase(
       path,
-      version: 3,
+      version: 4,
       onCreate: _onCreate,
       onUpgrade: _onUpgrade,
     );
@@ -38,6 +38,18 @@ class AppDatabase {
         updated_at TEXT NOT NULL
       )
     ''');
+
+    await db.execute('''
+      CREATE TABLE serial_counters (
+        doc_type TEXT PRIMARY KEY,
+        prefix TEXT NOT NULL,
+        next_number INTEGER NOT NULL DEFAULT 1
+      )
+    ''');
+
+    await db.insert('serial_counters', {'doc_type': 'DO', 'prefix': 'DO-', 'next_number': 1});
+    await db.insert('serial_counters', {'doc_type': 'INV', 'prefix': 'INV-', 'next_number': 1});
+    await db.insert('serial_counters', {'doc_type': 'RCP', 'prefix': 'RCP-', 'next_number': 1});
 
     await db.execute('''
       CREATE TABLE items (
@@ -140,6 +152,18 @@ class AppDatabase {
     ''');
 
     await db.execute('''
+      CREATE TABLE payment_allocations (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        payment_id INTEGER NOT NULL,
+        invoice_id INTEGER NOT NULL,
+        allocated_amount REAL NOT NULL,
+        created_at TEXT NOT NULL,
+        FOREIGN KEY (payment_id) REFERENCES payments(id) ON DELETE CASCADE,
+        FOREIGN KEY (invoice_id) REFERENCES invoices(id) ON DELETE CASCADE
+      )
+    ''');
+
+    await db.execute('''
       CREATE TABLE ledger_entries (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         customer_id INTEGER NOT NULL,
@@ -166,8 +190,25 @@ class AppDatabase {
   }
 
   Future<void> _onUpgrade(Database db, int oldVersion, int newVersion) async {
-    if (oldVersion < 3) {
+    if (oldVersion < 4) {
       await _onCreate(db, newVersion);
     }
+  }
+
+  Future<String> nextSerial(String docType) async {
+    final database = await db;
+    return database.transaction((txn) async {
+      final rows = await txn.query('serial_counters', where: 'doc_type = ?', whereArgs: [docType]);
+      String prefix = '$docType-';
+      int num = 1;
+      if (rows.isEmpty) {
+        await txn.insert('serial_counters', {'doc_type': docType, 'prefix': prefix, 'next_number': 2});
+      } else {
+        prefix = (rows.first['prefix'] ?? '$docType-').toString();
+        num = (rows.first['next_number'] as int?) ?? 1;
+        await txn.update('serial_counters', {'next_number': num + 1}, where: 'doc_type = ?', whereArgs: [docType]);
+      }
+      return '$prefix$num';
+    });
   }
 }
