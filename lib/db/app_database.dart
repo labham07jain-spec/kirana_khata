@@ -19,13 +19,26 @@ class AppDatabase {
 
     return openDatabase(
       path,
-      version: 2,
+      version: 3,
       onCreate: _onCreate,
       onUpgrade: _onUpgrade,
     );
   }
 
   Future<void> _onCreate(Database db, int version) async {
+    await db.execute('''
+      CREATE TABLE shop_profile (
+        id INTEGER PRIMARY KEY CHECK (id = 1),
+        shop_name TEXT NOT NULL DEFAULT '',
+        owner_name TEXT NOT NULL DEFAULT '',
+        phone TEXT NOT NULL DEFAULT '',
+        address TEXT NOT NULL DEFAULT '',
+        gst_no TEXT NOT NULL DEFAULT '',
+        signature_json TEXT NOT NULL DEFAULT '[]',
+        updated_at TEXT NOT NULL
+      )
+    ''');
+
     await db.execute('''
       CREATE TABLE items (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -54,6 +67,7 @@ class AppDatabase {
     await db.execute('''
       CREATE TABLE delivery_orders (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
+        do_no TEXT NOT NULL,
         customer_id INTEGER NOT NULL,
         status TEXT NOT NULL DEFAULT 'PENDING',
         billed INTEGER NOT NULL DEFAULT 0,
@@ -68,6 +82,7 @@ class AppDatabase {
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         do_id INTEGER NOT NULL,
         item_id INTEGER NOT NULL,
+        item_name TEXT NOT NULL,
         sold_unit TEXT NOT NULL,
         entered_qty REAL NOT NULL,
         pack_size_snapshot REAL NOT NULL DEFAULT 0,
@@ -94,6 +109,37 @@ class AppDatabase {
     ''');
 
     await db.execute('''
+      CREATE TABLE invoice_items (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        invoice_id INTEGER NOT NULL,
+        item_id INTEGER,
+        item_name TEXT NOT NULL,
+        sold_unit TEXT NOT NULL,
+        entered_qty REAL NOT NULL,
+        pack_size_snapshot REAL NOT NULL DEFAULT 0,
+        qty_base REAL NOT NULL,
+        rate_snapshot REAL NOT NULL,
+        line_total REAL NOT NULL,
+        FOREIGN KEY (invoice_id) REFERENCES invoices(id) ON DELETE CASCADE
+      )
+    ''');
+
+    await db.execute('''
+      CREATE TABLE payments (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        receipt_no TEXT NOT NULL,
+        customer_id INTEGER NOT NULL,
+        amount REAL NOT NULL,
+        mode TEXT NOT NULL DEFAULT 'Cash',
+        note TEXT NOT NULL DEFAULT '',
+        old_balance REAL NOT NULL DEFAULT 0,
+        new_balance REAL NOT NULL DEFAULT 0,
+        created_at TEXT NOT NULL,
+        FOREIGN KEY (customer_id) REFERENCES customers(id)
+      )
+    ''');
+
+    await db.execute('''
       CREATE TABLE ledger_entries (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         customer_id INTEGER NOT NULL,
@@ -106,26 +152,22 @@ class AppDatabase {
         FOREIGN KEY (customer_id) REFERENCES customers(id)
       )
     ''');
+
+    await db.execute('''
+      CREATE TABLE stock_movements (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        item_id INTEGER NOT NULL,
+        movement_type TEXT NOT NULL,
+        delta_base REAL NOT NULL,
+        note TEXT NOT NULL DEFAULT '',
+        created_at TEXT NOT NULL
+      )
+    ''');
   }
 
   Future<void> _onUpgrade(Database db, int oldVersion, int newVersion) async {
-    if (oldVersion < 2) {
-      await _safeAddColumn(db, 'items', "base_unit TEXT NOT NULL DEFAULT 'kg'");
-      await _safeAddColumn(db, 'items', "pack_label TEXT NOT NULL DEFAULT 'Bori'");
-      await _safeAddColumn(db, 'items', 'pack_size REAL NOT NULL DEFAULT 0');
-      await _safeAddColumn(db, 'items', 'rate_per_base REAL NOT NULL DEFAULT 0');
-      await _safeAddColumn(db, 'items', 'pack_rate REAL');
-      await _safeAddColumn(db, 'items', 'stock_base REAL NOT NULL DEFAULT 0');
-      await _safeAddColumn(db, 'customers', "phone TEXT NOT NULL DEFAULT ''");
-      await _safeAddColumn(db, 'customers', "area TEXT NOT NULL DEFAULT ''");
-    }
-  }
-
-  Future<void> _safeAddColumn(Database db, String table, String columnDef) async {
-    try {
-      await db.execute('ALTER TABLE $table ADD COLUMN $columnDef');
-    } catch (_) {
-      // Column already exists
+    if (oldVersion < 3) {
+      await _onCreate(db, newVersion);
     }
   }
 }
