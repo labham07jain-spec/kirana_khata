@@ -20,7 +20,6 @@ workflows:
           python3 - <<'PY'
           import pathlib, re, os
 
-          # 1. Patch cached printing / pub packages if present
           pub_cache = pathlib.Path(os.environ.get("PUB_CACHE", os.path.expanduser("~/.pub-cache")))
           if pub_cache.exists():
               for p in pub_cache.rglob("build.gradle*"):
@@ -31,9 +30,7 @@ workflows:
                   t2 = re.sub(r"compileSdk\s*=?\s*\d+", "compileSdk = 37", t2)
                   if t2 != t:
                       p.write_text(t2, encoding="utf-8")
-                      print("Patched pub-cache:", p)
 
-          # 2. Patch android/ folder
           root = pathlib.Path("android")
           if root.exists():
               for p in root.rglob("build.gradle.kts"):
