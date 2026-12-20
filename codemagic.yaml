@@ -5,6 +5,8 @@ workflows:
     environment:
       flutter: stable
       java: 17
+      vars:
+        GRADLE_OPTS: "-Xmx4g -Dorg.gradle.daemon=false"
     scripts:
       - name: Generate Android files if missing
         script: |
@@ -37,26 +39,10 @@ workflows:
               if text != orig:
                   p.write_text(text, encoding="utf-8")
                   print("Patched Groovy:", p)
-
-          init_script = pathlib.Path("/tmp/init_compile_sdk.gradle")
-          init_script.write_text("""
-          gradle.beforeProject { project ->
-              project.afterEvaluate {
-                  if (project.hasProperty("android")) {
-                      def androidExt = project.extensions.findByName("android")
-                      if (androidExt != null && androidExt.hasProperty("compileSdkVersion")) {
-                          try {
-                              androidExt.compileSdkVersion = 37
-                          } catch (Exception ignored) {}
-                      }
-                  }
-              }
-          }
-          """, encoding="utf-8")
           PY
       - name: Install dependencies
         script: flutter pub get
       - name: Build Release APK
-        script: flutter build apk --release -- -Porg.gradle.jvmargs=-Xmx4g
+        script: flutter build apk --release
     artifacts:
       - build/app/outputs/flutter-apk/*.apk
