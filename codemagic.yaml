@@ -13,61 +13,60 @@ workflows:
           if [ ! -d "android" ]; then
             flutter create . --platforms=android --project-name=kirana_khata
           fi
-      - name: Force compileSdk 36 on app and all plugins
+      - name: Install dependencies
+        script: flutter pub get
+      - name: Patch printing plugin & Gradle SDK to 37
         script: |
-          mkdir -p ~/.gradle/init.d
-          cat <<'EOF' > ~/.gradle/init.d/fix_sdk.gradle
-          def targetSdkCompile = 36
-
-          gradle.beforeProject { project ->
-              project.plugins.withId("com.android.application") {
-                  try {
-                      project.android.compileSdk = targetSdkCompile
-                  } catch (Throwable ignored) {}
-              }
-              project.plugins.withId("com.android.library") {
-                  try {
-                      project.android.compileSdk = targetSdkCompile
-                  } catch (Throwable ignored) {}
-              }
-          }
-
-          gradle.projectsEvaluated {
-              gradle.rootProject.allprojects { project ->
-                  def androidExt = project.extensions.findByName("android")
-                  if (androidExt != null) {
-                      try {
-                          androidExt.compileSdk = targetSdkCompile
-                      } catch (Throwable ignored) {}
-                      try {
-                          androidExt.compileSdkVersion(targetSdkCompile)
-                      } catch (Throwable ignored) {}
-                  }
-              }
-          }
-          EOF
-
           python3 - <<'PY'
-          import pathlib, re
+          import pathlib, re, os
 
+          # 1. Patch cached printing / pub packages if present
+          pub_cache = pathlib.Path(os.environ.get("PUB_CACHE", os.path.expanduser("~/.pub-cache")))
+          if pub_cache.exists():
+              for p in pub_cache.rglob("build.gradle*"):
+                  if "printing" not in str(p):
+                      continue
+                  t = p.read_text(encoding="utf-8", errors="ignore")
+                  t2 = re.sub(r"compileSdkVersion\s+\d+", "compileSdkVersion 37", t)
+                  t2 = re.sub(r"compileSdk\s*=?\s*\d+", "compileSdk = 37", t2)
+                  if t2 != t:
+                      p.write_text(t2, encoding="utf-8")
+                      print("Patched pub-cache:", p)
+
+          # 2. Patch android/ folder
           root = pathlib.Path("android")
           if root.exists():
               for p in root.rglob("build.gradle.kts"):
                   t = p.read_text(encoding="utf-8", errors="ignore")
-                  t2 = re.sub(r"compileSdk\s*=\s*[^\s\r\n;]+", "compileSdk = 36", t)
-                  t2 = re.sub(r"compileSdk\s+\d+(?:\s+\d+)?", "compileSdk = 36", t2)
+                  t2 = re.sub(r"compileSdk\s*=\s*[^\s\r\n;]+", "compileSdk = 37", t)
                   if t2 != t:
                       p.write_text(t2, encoding="utf-8")
-
               for p in root.rglob("build.gradle"):
                   t = p.read_text(encoding="utf-8", errors="ignore")
-                  t2 = re.sub(r"compileSdkVersion\s+[^\s\r\n;]+", "compileSdkVersion 36", t)
-                  t2 = re.sub(r"compileSdk\s*=?\s*[^\s\r\n;]+", "compileSdk 36", t2)
+                  t2 = re.sub(r"compileSdkVersion\s+[^\s\r\n;]+", "compileSdkVersion 37", t)
+                  t2 = re.sub(r"compileSdk\s*=?\s*[^\s\r\n;]+", "compileSdk 37", t2)
                   if t2 != t:
                       p.write_text(t2, encoding="utf-8")
           PY
-      - name: Install dependencies
-        script: flutter pub get
+
+          mkdir -p ~/.gradle/init.d
+          cat <<'EOF' > ~/.gradle/init.d/fix_sdk.gradle
+          allprojects { project ->
+              project.afterEvaluate {
+                  if (project.hasProperty("android")) {
+                      def androidExt = project.extensions.findByName("android")
+                      if (androidExt != null) {
+                          try {
+                              androidExt.compileSdk = 37
+                          } catch (Throwable ignored) {}
+                          try {
+                              androidExt.compileSdkVersion(37)
+                          } catch (Throwable ignored) {}
+                      }
+                  }
+              }
+          }
+          EOF
       - name: Build Release APK
         script: flutter build apk --release
     artifacts:
