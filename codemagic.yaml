@@ -15,7 +15,7 @@ workflows:
           fi
       - name: Install dependencies
         script: flutter pub get
-      - name: Patch printing plugin & Gradle SDK to 37
+      - name: Patch printing plugin, Gradle SDK 37 & disable lintVital crash
         script: |
           python3 - <<'PY'
           import pathlib, re, os
@@ -58,6 +58,18 @@ workflows:
                           } catch (Throwable ignored) {}
                           try {
                               androidExt.compileSdkVersion(37)
+                          } catch (Throwable ignored) {}
+                          try {
+                              androidExt.lint {
+                                  checkReleaseBuilds = false
+                                  abortOnError = false
+                              }
+                          } catch (Throwable ignored) {}
+                          try {
+                              androidExt.lintOptions {
+                                  checkReleaseBuilds false
+                                  abortOnError false
+                              }
                           } catch (Throwable ignored) {}
                       }
                   }
