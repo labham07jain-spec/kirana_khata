@@ -8,6 +8,8 @@ import 'package:sqflite/sqflite.dart';
 import 'dart:io';
 import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
+import 'package:image/image.dart' as img_pkg;
+import 'package:image_picker/image_picker.dart';
 import 'db/app_database.dart';
 
 typedef RowMap = Map<String, Object?>;
@@ -146,6 +148,7 @@ class _ShopSetupScreenState extends State<ShopSetupScreen> {
   final _gstCtrl = TextEditingController();
   StrokeList _strokes = [];
   Stroke _current = [];
+  String _sigBase64 = '';
 
   @override
   void initState() {
@@ -163,7 +166,10 @@ class _ShopSetupScreenState extends State<ShopSetupScreen> {
     _phoneCtrl.text = (r['phone'] ?? '').toString();
     _addrCtrl.text = (r['address'] ?? '').toString();
     _gstCtrl.text = (r['gst_no'] ?? '').toString();
-    setState(() => _strokes = _decodeStrokes((r['signature_json'] ?? '[]').toString()));
+    setState(() {
+      _strokes = _decodeStrokes((r['signature_json'] ?? '[]').toString());
+      _sigBase64 = (r['signature_image_base64'] ?? '').toString();
+    });
   }
 
   Future<void> _save() async {
@@ -179,6 +185,7 @@ class _ShopSetupScreenState extends State<ShopSetupScreen> {
         'address': _addrCtrl.text.trim(),
         'gst_no': _gstCtrl.text.trim(),
         'signature_json': _encodeStrokes(_strokes),
+        'signature_image_base64': _sigBase64,
         'updated_at': DateTime.now().toIso8601String(),
       },
       conflictAlgorithm: ConflictAlgorithm.replace,
@@ -242,7 +249,20 @@ class _ShopSetupScreenState extends State<ShopSetupScreen> {
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
                       const Text('Owner Digital Signature', style: TextStyle(fontWeight: FontWeight.w700, color: _kForest)),
-                      TextButton(onPressed: () => setState(() => _strokes = []), child: const Text('Clear')),
+                      Row(children: [
+                        TextButton.icon(
+                          icon: const Icon(Icons.upload_file, size: 18),
+                          label: const Text('Browse'),
+                          onPressed: () async {
+                            final picker = ImagePicker();
+                            final picked = await picker.pickImage(source: ImageSource.gallery, imageQuality: 85);
+                            if (picked == null) return;
+                            final bytes = await File(picked.path).readAsBytes();
+                            if (mounted) setState(() => _sigBase64 = base64Encode(bytes));
+                          },
+                        ),
+                        TextButton(onPressed: () => setState(() { _strokes = []; _sigBase64 = ''; }), child: const Text('Clear')),
+                      ]),
                     ],
                   ),
                   Container(
@@ -261,7 +281,9 @@ class _ShopSetupScreenState extends State<ShopSetupScreen> {
                           _current = [];
                         }
                       }),
-                      child: CustomPaint(painter: _SigPainter(_current.isEmpty ? _strokes : [..._strokes, _current])),
+                      child: _sigBase64.isNotEmpty
+                        ? Image.memory(base64Decode(_sigBase64), fit: BoxFit.contain)
+                        : CustomPaint(painter: _SigPainter(_current.isEmpty ? _strokes : [..._strokes, _current])),
                     ),
                   ),
                 ],
@@ -469,7 +491,8 @@ Future<void> _recalculateCustomerLedger(Database db, int customerId) async {
     for (final inv in invs) _toInt(inv['id']): 0.0,
   };
 
-  final now = DateTime.now().toIso8601String();
+  final jDate = (res['date'] as DateTime?) ?? DateTime.now();
+    final now = DateTime(jDate.year, jDate.month, jDate.day, 12, 0, 0).toIso8601String();
   for (final pay in pays) {
     final payId = _toInt(pay['id']);
     final amt = _round2(_toDouble(pay['amount']));
@@ -888,6 +911,7 @@ class _DocBuilderScreenState extends State<DocBuilderScreen> {
   final _paidCtrl = TextEditingController(text: '0');
   String _existingDocNo = '';
   String _existingCreatedAt = '';
+  DateTime _docDate = DateTime.now();
   bool _loading = true;
 
   @override
@@ -908,6 +932,8 @@ class _DocBuilderScreenState extends State<DocBuilderScreen> {
         final d = rows.first;
         _existingDocNo = (isDo ? d['do_no'] : d['invoice_no']).toString();
         _existingCreatedAt = (d['created_at'] ?? DateTime.now().toIso8601String()).toString();
+        final parsed = DateTime.tryParse(_existingCreatedAt);
+        if (parsed != null) _docDate = parsed;
         final cid = _toInt(d['customer_id']);
         for (final cr in c) {
           if (_toInt(cr['id']) == cid) {
@@ -984,7 +1010,7 @@ class _DocBuilderScreenState extends State<DocBuilderScreen> {
 
     final db = await AppDatabase.instance.db;
     final cid = _toInt(_customer!['id']);
-    final now = _existingCreatedAt.isNotEmpty ? _existingCreatedAt : DateTime.now().toIso8601String();
+    final now = DateTime(_docDate.year, _docDate.month, _docDate.day, 12, 0, 0).toIso8601String();
     final isEdit = widget.editDocId != null;
 
     if (widget.docType == 'DO') {
@@ -1002,7 +1028,7 @@ class _DocBuilderScreenState extends State<DocBuilderScreen> {
           }
         }
         await db.delete('delivery_order_items', where: 'do_id = ?', whereArgs: [doId]);
-        await db.update('delivery_orders', {'customer_id': cid, 'total_amount': total}, where: 'id = ?', whereArgs: [doId]);
+        await db.update('delivery_orders', {'customer_id': cid, 'total_amount': total, 'created_at': now}, where: 'id = ?', whereArgs: [doId]);
       } else {
         doNo = await AppDatabase.instance.nextSerial('DO');
         doId = await db.insert('delivery_orders', {'do_no': doNo, 'customer_id': cid, 'status': 'PENDING', 'billed': 0, 'total_amount': total, 'created_at': now});
@@ -1031,7 +1057,7 @@ class _DocBuilderScreenState extends State<DocBuilderScreen> {
           }
         }
         await db.delete('invoice_items', where: 'invoice_id = ?', whereArgs: [invId]);
-        await db.update('invoices', {'customer_id': cid, 'total_amount': total}, where: 'id = ?', whereArgs: [invId]);
+        await db.update('invoices', {'customer_id': cid, 'total_amount': total, 'created_at': now}, where: 'id = ?', whereArgs: [invId]);
         await db.update('ledger_entries', {'customer_id': cid, 'debit': total, 'note': invNo}, where: "entry_type = 'INVOICE' AND ref_id = ?", whereArgs: [invId]);
       } else {
         invNo = await AppDatabase.instance.nextSerial('INV');
@@ -1076,7 +1102,26 @@ class _DocBuilderScreenState extends State<DocBuilderScreen> {
     if (_loading) return const Scaffold(body: Center(child: CircularProgressIndicator()));
 
     return Scaffold(
-      appBar: AppBar(title: Text(isEdit ? 'Edit $_existingDocNo' : (isDo ? 'New D.O.' : 'Create Bill (INV)')), actions: [IconButton(icon: const Icon(Icons.add), onPressed: _addItemRow)]),
+      appBar: AppBar(
+        title: Text(isEdit ? 'Edit $_existingDocNo' : (isDo ? 'New D.O.' : 'Create Bill (INV)')),
+        actions: [
+          TextButton.icon(
+            style: TextButton.styleFrom(foregroundColor: _kGold),
+            icon: const Icon(Icons.calendar_today, size: 16),
+            label: Text(_fmtDate(_docDate), style: const TextStyle(fontSize: 12)),
+            onPressed: () async {
+              final picked = await showDatePicker(
+                context: context,
+                initialDate: _docDate,
+                firstDate: DateTime(2020),
+                lastDate: DateTime(2035),
+              );
+              if (picked != null) setState(() => _docDate = picked);
+            },
+          ),
+          IconButton(icon: const Icon(Icons.add), onPressed: _addItemRow),
+        ],
+      ),
       body: Column(
         children: [
           Padding(
@@ -1742,6 +1787,7 @@ class _CustomerTAccountScreenState extends State<CustomerTAccountScreen> {
 
     final amtCtrl = TextEditingController();
     String mode = 'Cash';
+    DateTime jamaDate = DateTime.now();
     final res = await showDialog(
       context: context,
       builder: (_) => StatefulBuilder(
@@ -1760,10 +1806,20 @@ class _CustomerTAccountScreenState extends State<CustomerTAccountScreen> {
               ],
               onChanged: (v) => setS(() => mode = v ?? 'Cash'),
             ),
+            const SizedBox(height: 8),
+            ListTile(
+              contentPadding: EdgeInsets.zero,
+              leading: const Icon(Icons.calendar_today, color: _kForest),
+              title: Text('Date: ${_fmtDate(jamaDate)}'),
+              onTap: () async {
+                final d = await showDatePicker(context: ctx, initialDate: jamaDate, firstDate: DateTime(2020), lastDate: DateTime(2035));
+                if (d != null) setS(() => jamaDate = d);
+              },
+            ),
           ]),
           actions: [
             TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
-            ElevatedButton(onPressed: () => Navigator.pop(ctx, <String, Object?>{'amt': double.tryParse(amtCtrl.text.trim()) ?? 0.0, 'mode': mode}), child: const Text('Save')),
+            ElevatedButton(onPressed: () => Navigator.pop(ctx, <String, Object?>{'amt': double.tryParse(amtCtrl.text.trim()) ?? 0.0, 'mode': mode, 'date': jamaDate}), child: const Text('Save')),
           ],
         ),
       ),
@@ -2022,7 +2078,14 @@ class _ReceiptPreviewScreenState extends State<ReceiptPreviewScreen> {
                               _voucherLine('In word', _amountInWords(_toDouble(p['amount']))),
                               const SizedBox(height: 10),
                               const Text('Signature', style: TextStyle(fontSize: 12, color: Colors.black54)),
-                              Container(width: 170, height: 56, decoration: const BoxDecoration(border: Border(bottom: BorderSide(color: Colors.black54))), child: CustomPaint(painter: _SigPainter(strokes))),
+                              Container(
+                                width: 170,
+                                height: 56,
+                                decoration: const BoxDecoration(border: Border(bottom: BorderSide(color: Colors.black54))),
+                                child: (s['signature_image_base64'] ?? '').toString().isNotEmpty
+                                    ? Image.memory(base64Decode(s['signature_image_base64'].toString()), fit: BoxFit.contain)
+                                    : CustomPaint(painter: _SigPainter(strokes)),
+                              ),
                             ]),
                           ),
                           const SizedBox(width: 12),
@@ -2165,7 +2228,7 @@ class _AreaPendingScreenState extends State<AreaPendingScreen> {
               if (d != null) { setState(() => _asOn = d); _load(); }
             },
           ),
-          IconButton(icon: const Icon(Icons.picture_as_pdf), onPressed: () async => Printing.sharePdf(bytes: await _pdf(), filename: 'area_pending_${_fmtDate(_asOn)}.pdf')),
+          IconButton(icon: const Icon(Icons.picture_as_pdf), tooltip: 'Export / Share PDF', onPressed: () async => _sharePdfFile(await _pdf(), 'area_pending_${_asOn.year}${_asOn.month.toString().padLeft(2,'0')}${_asOn.day.toString().padLeft(2,'0')}')),
         ],
       ),
       body: Column(
@@ -2210,14 +2273,35 @@ class _AreaPendingScreenState extends State<AreaPendingScreen> {
 
 
 Future<void> _sharePdfAsJpg(Uint8List pdfBytes, String fileBaseName) async {
-  final pages = Printing.raster(pdfBytes, dpi: 180);
-  await for (final page in pages) {
-    final pngBytes = await page.toPng();
+  try {
+    final pages = Printing.raster(pdfBytes, dpi: 180);
+    await for (final page in pages) {
+      final pngBytes = await page.toPng();
+      final decoded = img_pkg.decodeImage(pngBytes);
+      final outBytes = decoded != null
+          ? Uint8List.fromList(img_pkg.encodeJpg(decoded, quality: 88))
+          : pngBytes;
+      final ext = decoded != null ? 'jpg' : 'png';
+      final mime = decoded != null ? 'image/jpeg' : 'image/png';
+      final dir = await getTemporaryDirectory();
+      final file = File('${dir.path}/$fileBaseName.$ext');
+      await file.writeAsBytes(outBytes, flush: true);
+      await Share.shareXFiles([XFile(file.path, mimeType: mime)], text: fileBaseName);
+      break;
+    }
+  } catch (_) {
+    await Printing.sharePdf(bytes: pdfBytes, filename: '$fileBaseName.pdf');
+  }
+}
+
+Future<void> _sharePdfFile(Uint8List pdfBytes, String fileBaseName) async {
+  try {
     final dir = await getTemporaryDirectory();
-    final file = File('${dir.path}/$fileBaseName.png');
-    await file.writeAsBytes(pngBytes, flush: true);
-    await Share.shareXFiles([XFile(file.path, mimeType: 'image/png')], text: fileBaseName);
-    break;
+    final file = File('${dir.path}/$fileBaseName.pdf');
+    await file.writeAsBytes(pdfBytes, flush: true);
+    await Share.shareXFiles([XFile(file.path, mimeType: 'application/pdf')], text: fileBaseName);
+  } catch (_) {
+    await Printing.sharePdf(bytes: pdfBytes, filename: '$fileBaseName.pdf');
   }
 }
 
