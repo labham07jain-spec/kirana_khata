@@ -2212,8 +2212,7 @@ class _AreaPendingScreenState extends State<AreaPendingScreen> {
 Future<void> _sharePdfAsJpg(Uint8List pdfBytes, String fileBaseName) async {
   final pages = Printing.raster(pdfBytes, dpi: 180);
   await for (final page in pages) {
-    final img = page.asImage();
-    final pngBytes = await img.toPng();
+    final pngBytes = await page.toPng();
     final dir = await getTemporaryDirectory();
     final file = File('${dir.path}/$fileBaseName.png');
     await file.writeAsBytes(pngBytes, flush: true);
