@@ -5,6 +5,9 @@ import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
 import 'package:printing/printing.dart';
 import 'package:sqflite/sqflite.dart';
+import 'dart:io';
+import 'package:path_provider/path_provider.dart';
+import 'package:share_plus/share_plus.dart';
 import 'db/app_database.dart';
 
 typedef RowMap = Map<String, Object?>;
@@ -84,7 +87,6 @@ class KiranaKhataApp extends StatelessWidget {
   }
 }
 
-// ---------------- STARTUP & OWNER SETUP ----------------
 class StartupGate extends StatefulWidget {
   const StartupGate({super.key});
 
@@ -288,7 +290,9 @@ class _SigPainter extends CustomPainter {
     for (final s in strokes) {
       if (s.length < 2) continue;
       final path = Path()..moveTo(s.first.dx, s.first.dy);
-      for (int i = 1; i < s.length; i++) path.lineTo(s[i].dx, s[i].dy);
+      for (int i = 1; i < s.length; i++) {
+        path.lineTo(s[i].dx, s[i].dy);
+      }
       canvas.drawPath(path, p);
     }
   }
@@ -297,7 +301,6 @@ class _SigPainter extends CustomPainter {
   bool shouldRepaint(covariant _SigPainter oldDelegate) => true;
 }
 
-// ---------------- SERIAL SETTINGS DIALOG ----------------
 Future<void> _showSerialSettingsDialog(BuildContext context) async {
   final db = await AppDatabase.instance.db;
   final rows = await db.query('serial_counters');
@@ -351,7 +354,6 @@ Widget _serialRow(String label, TextEditingController pCtrl, TextEditingControll
   );
 }
 
-// ---------------- SEARCHABLE PICKERS ----------------
 Future<RowMap?> _pickCustomer(BuildContext context, RowList customers) async {
   return showModalBottomSheet<RowMap>(
     context: context,
@@ -431,7 +433,87 @@ class _SearchPickerSheetState extends State<_SearchPickerSheet> {
   }
 }
 
-// ---------------- HOME DASHBOARD ----------------
+Future<void> _recalculateCustomerLedger(Database db, int customerId) async {
+  final cRows = await db.query('customers', where: 'id = ?', whereArgs: [customerId]);
+  if (cRows.isEmpty) return;
+
+  final openRows = await db.query(
+    'ledger_entries',
+    where: "customer_id = ? AND entry_type = 'OPENING'",
+    whereArgs: [customerId],
+  );
+  double opening = 0.0;
+  for (final r in openRows) {
+    opening = _round2(opening + _toDouble(r['debit']) - _toDouble(r['credit']));
+  }
+
+  final invs = await db.query('invoices', where: 'customer_id = ?', whereArgs: [customerId], orderBy: 'created_at ASC, id ASC');
+  final pays = await db.query('payments', where: 'customer_id = ?', whereArgs: [customerId], orderBy: 'created_at ASC, id ASC');
+
+  for (final inv in invs) {
+    final invId = _toInt(inv['id']);
+    await db.delete('payment_allocations', where: 'invoice_id = ?', whereArgs: [invId]);
+    await db.update(
+      'invoices',
+      {'paid_amount': 0.0, 'pending_amount': _round2(_toDouble(inv['total_amount']))},
+      where: 'id = ?',
+      whereArgs: [invId],
+    );
+  }
+
+  double runningBal = opening;
+  final invState = <int, double>{
+    for (final inv in invs) _toInt(inv['id']): _round2(_toDouble(inv['total_amount'])),
+  };
+  final invPaid = <int, double>{
+    for (final inv in invs) _toInt(inv['id']): 0.0,
+  };
+
+  final now = DateTime.now().toIso8601String();
+  for (final pay in pays) {
+    final payId = _toInt(pay['id']);
+    final amt = _round2(_toDouble(pay['amount']));
+    final oldBal = runningBal;
+    runningBal = _round2(runningBal - amt);
+    await db.update('payments', {'old_balance': oldBal, 'new_balance': runningBal}, where: 'id = ?', whereArgs: [payId]);
+
+    double rem = amt;
+    for (final inv in invs) {
+      if (rem <= 0) break;
+      final invId = _toInt(inv['id']);
+      final p = invState[invId] ?? 0.0;
+      if (p <= 0) continue;
+      final applied = rem >= p ? p : rem;
+      invState[invId] = _round2(p - applied);
+      invPaid[invId] = _round2((invPaid[invId] ?? 0.0) + applied);
+      rem = _round2(rem - applied);
+      await db.insert('payment_allocations', {
+        'payment_id': payId,
+        'invoice_id': invId,
+        'allocated_amount': applied,
+        'created_at': (pay['created_at'] ?? now).toString(),
+      });
+    }
+  }
+
+  double totalPending = opening;
+  for (final inv in invs) {
+    final invId = _toInt(inv['id']);
+    final pending = invState[invId] ?? 0.0;
+    final paid = invPaid[invId] ?? 0.0;
+    totalPending = _round2(totalPending + _toDouble(inv['total_amount']));
+    await db.update(
+      'invoices',
+      {'paid_amount': paid, 'pending_amount': pending},
+      where: 'id = ?',
+      whereArgs: [invId],
+    );
+  }
+  final totalPaid = pays.fold<double>(0.0, (s, p) => _round2(s + _toDouble(p['amount'])));
+  final finalBal = _round2(totalPending - totalPaid);
+  await db.update('customers', {'balance': finalBal}, where: 'id = ?', whereArgs: [customerId]);
+}
+
 class HomeDashboardScreen extends StatefulWidget {
   const HomeDashboardScreen({super.key});
 
@@ -506,12 +588,12 @@ class _HomeDashboardScreenState extends State<HomeDashboardScreen> {
               physics: const NeverScrollableScrollPhysics(),
               crossAxisSpacing: 12,
               mainAxisSpacing: 12,
-              childAspectRatio: 1.15,
+              childAspectRatio: 1.12,
               children: [
                 _Tile(Icons.receipt_long, 'Create Bill (INV)', () => _open(const DocBuilderScreen(docType: 'INV'))),
                 _Tile(Icons.local_shipping, 'New D.O.', () => _open(const DocBuilderScreen(docType: 'DO'))),
                 _Tile(Icons.call_merge, 'Weekly DO -> Bill', () => _open(const WeeklyDoToBillScreen())),
-                _Tile(Icons.folder_copy, 'D.O. & Bill Lists', () => _open(const RegistersScreen())),
+                _Tile(Icons.folder_copy, 'D.O., Bill & Receipt\nRegister', () => _open(const RegistersScreen())),
                 _Tile(Icons.account_balance_wallet, 'Customer Ledger', () => _open(const CustomerLedgerScreen())),
                 _Tile(Icons.inventory_2, 'Items & Stock', () => _open(const ItemsStockScreen())),
                 _Tile(Icons.picture_as_pdf, 'Area Pending A4', () => _open(const AreaPendingScreen())),
@@ -561,17 +643,19 @@ class _Tile extends StatelessWidget {
               Container(
                 padding: const EdgeInsets.all(10),
                 decoration: BoxDecoration(color: const Color(0xFFEAF3EB), borderRadius: BorderRadius.circular(12)),
-                child: Icon(icon, size: 30, color: _kForest),
+                child: Icon(icon, size: 28, color: _kForest),
               ),
-              const SizedBox(height: 10),
-              Text(label, textAlign: TextAlign.center, style: const TextStyle(fontWeight: FontWeight.w600)),
+              const SizedBox(height: 8),
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 6),
+                child: Text(label, textAlign: TextAlign.center, style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13)),
+              ),
             ],
           ),
         ),
       );
 }
 
-// ---------------- ITEMS & STOCK ----------------
 class ItemsStockScreen extends StatefulWidget {
   const ItemsStockScreen({super.key});
 
@@ -756,7 +840,6 @@ class _ItemsStockScreenState extends State<ItemsStockScreen> {
   }
 }
 
-// ---------------- UNIFIED D.O. & BILL BUILDER ----------------
 class _LineDraft {
   int itemId;
   String itemName;
@@ -789,8 +872,9 @@ class _LineDraft {
 }
 
 class DocBuilderScreen extends StatefulWidget {
-  final String docType; // 'DO' or 'INV'
-  const DocBuilderScreen({super.key, required this.docType});
+  final String docType;
+  final int? editDocId;
+  const DocBuilderScreen({super.key, required this.docType, this.editDocId});
 
   @override
   State<DocBuilderScreen> createState() => _DocBuilderScreenState();
@@ -802,6 +886,9 @@ class _DocBuilderScreenState extends State<DocBuilderScreen> {
   RowList _items = [];
   final List<_LineDraft> _lines = [];
   final _paidCtrl = TextEditingController(text: '0');
+  String _existingDocNo = '';
+  String _existingCreatedAt = '';
+  bool _loading = true;
 
   @override
   void initState() {
@@ -813,7 +900,58 @@ class _DocBuilderScreenState extends State<DocBuilderScreen> {
     final db = await AppDatabase.instance.db;
     final c = await db.query('customers', orderBy: 'name ASC');
     final it = await db.query('items', orderBy: 'name ASC');
-    if (mounted) setState(() { _customers = c; _items = it; });
+
+    if (widget.editDocId != null) {
+      final isDo = widget.docType == 'DO';
+      final rows = await db.query(isDo ? 'delivery_orders' : 'invoices', where: 'id = ?', whereArgs: [widget.editDocId]);
+      if (rows.isNotEmpty) {
+        final d = rows.first;
+        _existingDocNo = (isDo ? d['do_no'] : d['invoice_no']).toString();
+        _existingCreatedAt = (d['created_at'] ?? DateTime.now().toIso8601String()).toString();
+        final cid = _toInt(d['customer_id']);
+        for (final cr in c) {
+          if (_toInt(cr['id']) == cid) {
+            _customer = cr;
+            break;
+          }
+        }
+        if (!isDo) {
+          _paidCtrl.text = _toDouble(d['paid_amount']).toStringAsFixed(2);
+        }
+        final itemRows = await db.query(isDo ? 'delivery_order_items' : 'invoice_items', where: isDo ? 'do_id = ?' : 'invoice_id = ?', whereArgs: [widget.editDocId]);
+        for (final ir in itemRows) {
+          final itemId = _toInt(ir['item_id']);
+          RowMap? master;
+          for (final mi in it) {
+            if (_toInt(mi['id']) == itemId) {
+              master = mi;
+              break;
+            }
+          }
+          final pSize = _toDouble(ir['pack_size_snapshot']);
+          _lines.add(_LineDraft(
+            itemId: itemId,
+            itemName: (ir['item_name'] ?? '').toString(),
+            baseUnit: (master?['base_unit'] ?? 'kg').toString(),
+            packLabel: (master?['pack_label'] ?? 'Bori').toString(),
+            packSize: pSize > 0 ? pSize : _toDouble(master?['pack_size']),
+            rateBase: _toDouble(master?['rate_per_base']),
+            packRate: master?['pack_rate'] == null ? null : _toDouble(master?['pack_rate']),
+            soldUnit: pSize > 0 ? 'PACK' : 'BASE',
+            qty: _toDouble(ir['entered_qty']),
+            rate: _toDouble(ir['rate_snapshot']),
+          ));
+        }
+      }
+    }
+
+    if (mounted) {
+      setState(() {
+        _customers = c;
+        _items = it;
+        _loading = false;
+      });
+    }
   }
 
   Future<void> _addItemRow() async {
@@ -846,11 +984,29 @@ class _DocBuilderScreenState extends State<DocBuilderScreen> {
 
     final db = await AppDatabase.instance.db;
     final cid = _toInt(_customer!['id']);
-    final now = DateTime.now().toIso8601String();
+    final now = _existingCreatedAt.isNotEmpty ? _existingCreatedAt : DateTime.now().toIso8601String();
+    final isEdit = widget.editDocId != null;
 
     if (widget.docType == 'DO') {
-      final doNo = await AppDatabase.instance.nextSerial('DO');
-      final doId = await db.insert('delivery_orders', {'do_no': doNo, 'customer_id': cid, 'status': 'PENDING', 'billed': 0, 'total_amount': total, 'created_at': now});
+      int doId;
+      String doNo;
+      if (isEdit) {
+        doId = widget.editDocId!;
+        doNo = _existingDocNo;
+        final oldItems = await db.query('delivery_order_items', where: 'do_id = ?', whereArgs: [doId]);
+        for (final oi in oldItems) {
+          final oid = _toInt(oi['item_id']);
+          final cur = await db.query('items', where: 'id = ?', whereArgs: [oid]);
+          if (cur.isNotEmpty) {
+            await db.update('items', {'stock_base': _round2(_toDouble(cur.first['stock_base']) + _toDouble(oi['qty_base']))}, where: 'id = ?', whereArgs: [oid]);
+          }
+        }
+        await db.delete('delivery_order_items', where: 'do_id = ?', whereArgs: [doId]);
+        await db.update('delivery_orders', {'customer_id': cid, 'total_amount': total}, where: 'id = ?', whereArgs: [doId]);
+      } else {
+        doNo = await AppDatabase.instance.nextSerial('DO');
+        doId = await db.insert('delivery_orders', {'do_no': doNo, 'customer_id': cid, 'status': 'PENDING', 'billed': 0, 'total_amount': total, 'created_at': now});
+      }
       for (final l in _lines) {
         await db.insert('delivery_order_items', {'do_id': doId, 'item_id': l.itemId, 'item_name': l.itemName, 'sold_unit': l.soldUnit == 'PACK' ? l.packLabel : l.baseUnit, 'entered_qty': l.qty, 'pack_size_snapshot': l.soldUnit == 'PACK' ? l.packSize : 0, 'qty_base': l.qtyBase, 'rate_snapshot': l.rate, 'line_total': l.lineTotal});
         await _applyStock(db, l, doNo, now);
@@ -858,18 +1014,40 @@ class _DocBuilderScreenState extends State<DocBuilderScreen> {
       if (!mounted) return;
       Navigator.pushReplacement(context, MaterialPageRoute(builder: (_) => DocCopyScreen(docType: 'DO', docId: doId)));
     } else {
-      final invNo = await AppDatabase.instance.nextSerial('INV');
-      final paid = _round2(double.tryParse(_paidCtrl.text.trim()) ?? 0).clamp(0, total).toDouble();
-      final pending = _round2(total - paid);
-      final invId = await db.insert('invoices', {'invoice_no': invNo, 'customer_id': cid, 'source': 'DIRECT', 'total_amount': total, 'paid_amount': paid, 'pending_amount': pending, 'created_at': now});
+      int invId;
+      String invNo;
+      int? oldCustomerId;
+      if (isEdit) {
+        invId = widget.editDocId!;
+        invNo = _existingDocNo;
+        final oldInv = await db.query('invoices', where: 'id = ?', whereArgs: [invId]);
+        if (oldInv.isNotEmpty) oldCustomerId = _toInt(oldInv.first['customer_id']);
+        final oldItems = await db.query('invoice_items', where: 'invoice_id = ?', whereArgs: [invId]);
+        for (final oi in oldItems) {
+          final oid = _toInt(oi['item_id']);
+          final cur = await db.query('items', where: 'id = ?', whereArgs: [oid]);
+          if (cur.isNotEmpty) {
+            await db.update('items', {'stock_base': _round2(_toDouble(cur.first['stock_base']) + _toDouble(oi['qty_base']))}, where: 'id = ?', whereArgs: [oid]);
+          }
+        }
+        await db.delete('invoice_items', where: 'invoice_id = ?', whereArgs: [invId]);
+        await db.update('invoices', {'customer_id': cid, 'total_amount': total}, where: 'id = ?', whereArgs: [invId]);
+        await db.update('ledger_entries', {'customer_id': cid, 'debit': total, 'note': invNo}, where: "entry_type = 'INVOICE' AND ref_id = ?", whereArgs: [invId]);
+      } else {
+        invNo = await AppDatabase.instance.nextSerial('INV');
+        final paid = _round2(double.tryParse(_paidCtrl.text.trim()) ?? 0).clamp(0, total).toDouble();
+        final pending = _round2(total - paid);
+        invId = await db.insert('invoices', {'invoice_no': invNo, 'customer_id': cid, 'source': 'DIRECT', 'total_amount': total, 'paid_amount': paid, 'pending_amount': pending, 'created_at': now});
+        await db.insert('ledger_entries', {'customer_id': cid, 'entry_type': 'INVOICE', 'ref_id': invId, 'debit': total, 'credit': paid, 'note': invNo, 'created_at': now});
+      }
       for (final l in _lines) {
         await db.insert('invoice_items', {'invoice_id': invId, 'item_id': l.itemId, 'item_name': l.itemName, 'sold_unit': l.soldUnit == 'PACK' ? l.packLabel : l.baseUnit, 'entered_qty': l.qty, 'pack_size_snapshot': l.soldUnit == 'PACK' ? l.packSize : 0, 'qty_base': l.qtyBase, 'rate_snapshot': l.rate, 'line_total': l.lineTotal});
         await _applyStock(db, l, invNo, now);
       }
-      final cRows = await db.query('customers', where: 'id = ?', whereArgs: [cid]);
-      final bal = cRows.isNotEmpty ? _toDouble(cRows.first['balance']) : 0.0;
-      await db.update('customers', {'balance': _round2(bal + pending)}, where: 'id = ?', whereArgs: [cid]);
-      await db.insert('ledger_entries', {'customer_id': cid, 'entry_type': 'INVOICE', 'ref_id': invId, 'debit': total, 'credit': paid, 'note': invNo, 'created_at': now});
+      if (oldCustomerId != null && oldCustomerId != cid) {
+        await _recalculateCustomerLedger(db, oldCustomerId);
+      }
+      await _recalculateCustomerLedger(db, cid);
       if (!mounted) return;
       Navigator.pushReplacement(context, MaterialPageRoute(builder: (_) => DocCopyScreen(docType: 'INV', docId: invId)));
     }
@@ -894,8 +1072,11 @@ class _DocBuilderScreenState extends State<DocBuilderScreen> {
   Widget build(BuildContext context) {
     final total = _round2(_lines.fold<double>(0, (s, l) => s + l.lineTotal));
     final isDo = widget.docType == 'DO';
+    final isEdit = widget.editDocId != null;
+    if (_loading) return const Scaffold(body: Center(child: CircularProgressIndicator()));
+
     return Scaffold(
-      appBar: AppBar(title: Text(isDo ? 'New D.O.' : 'Create Bill (INV)'), actions: [IconButton(icon: const Icon(Icons.add), onPressed: _addItemRow)]),
+      appBar: AppBar(title: Text(isEdit ? 'Edit $_existingDocNo' : (isDo ? 'New D.O.' : 'Create Bill (INV)')), actions: [IconButton(icon: const Icon(Icons.add), onPressed: _addItemRow)]),
       body: Column(
         children: [
           Padding(
@@ -960,9 +1141,9 @@ class _DocBuilderScreenState extends State<DocBuilderScreen> {
           Padding(
             padding: const EdgeInsets.all(12),
             child: Column(children: [
-              if (!isDo) TextField(controller: _paidCtrl, keyboardType: const TextInputType.numberWithOptions(decimal: true), decoration: const InputDecoration(labelText: 'Cash Paid Now (₹)')),
+              if (!isDo && !isEdit) TextField(controller: _paidCtrl, keyboardType: const TextInputType.numberWithOptions(decimal: true), decoration: const InputDecoration(labelText: 'Cash Paid Now (₹)')),
               const SizedBox(height: 8),
-              SizedBox(width: double.infinity, height: 50, child: ElevatedButton(onPressed: _save, child: Text('Save ${isDo ? 'D.O.' : 'Bill'} (₹${total.toStringAsFixed(2)})'))),
+              SizedBox(width: double.infinity, height: 50, child: ElevatedButton(onPressed: _save, child: Text('${isEdit ? 'Update' : 'Save'} ${isDo ? 'D.O.' : 'Bill'} (₹${total.toStringAsFixed(2)})'))),
             ]),
           ),
         ],
@@ -971,7 +1152,6 @@ class _DocBuilderScreenState extends State<DocBuilderScreen> {
   }
 }
 
-// ---------------- WEEKLY DO -> BILL ----------------
 class WeeklyDoToBillScreen extends StatefulWidget {
   const WeeklyDoToBillScreen({super.key});
 
@@ -1027,10 +1207,8 @@ class _WeeklyDoToBillScreenState extends State<WeeklyDoToBillScreen> {
         }
         await db.update('delivery_orders', {'billed': 1, 'status': 'BILLED'}, where: 'id = ?', whereArgs: [doId]);
       }
-      final cRows = await db.query('customers', where: 'id = ?', whereArgs: [cid]);
-      final bal = cRows.isNotEmpty ? _toDouble(cRows.first['balance']) : 0.0;
-      await db.update('customers', {'balance': _round2(bal + total)}, where: 'id = ?', whereArgs: [cid]);
       await db.insert('ledger_entries', {'customer_id': cid, 'entry_type': 'INVOICE', 'ref_id': invId, 'debit': total, 'credit': 0, 'note': invNo, 'created_at': now});
+      await _recalculateCustomerLedger(db, cid);
     }
     await _load();
   }
@@ -1069,7 +1247,6 @@ class _WeeklyDoToBillScreenState extends State<WeeklyDoToBillScreen> {
   }
 }
 
-// ---------------- REGISTERS ----------------
 class RegistersScreen extends StatefulWidget {
   const RegistersScreen({super.key});
 
@@ -1082,6 +1259,7 @@ class _RegistersScreenState extends State<RegistersScreen> {
   bool _showCancelled = true;
   RowList _dos = [];
   RowList _invs = [];
+  RowList _rcps = [];
 
   @override
   void initState() {
@@ -1094,7 +1272,14 @@ class _RegistersScreenState extends State<RegistersScreen> {
     final w = _showCancelled ? '' : "WHERE d.status != 'CANCELLED'";
     final dos = await db.rawQuery('SELECT d.*, c.name AS customer_name FROM delivery_orders d JOIN customers c ON c.id = d.customer_id $w ORDER BY d.id DESC');
     final invs = await db.rawQuery('SELECT i.*, c.name AS customer_name FROM invoices i JOIN customers c ON c.id = i.customer_id ORDER BY i.id DESC');
-    if (mounted) setState(() { _dos = dos; _invs = invs; });
+    final rcps = await db.rawQuery('SELECT p.*, c.name AS customer_name FROM payments p JOIN customers c ON c.id = p.customer_id ORDER BY p.id DESC');
+    if (mounted) {
+      setState(() {
+        _dos = dos;
+        _invs = invs;
+        _rcps = rcps;
+      });
+    }
   }
 
   Future<void> _cancelDo(RowMap d) async {
@@ -1112,35 +1297,127 @@ class _RegistersScreenState extends State<RegistersScreen> {
     await _load();
   }
 
+  Future<void> _editReceipt(RowMap r) async {
+    final payId = _toInt(r['id']);
+    final cid = _toInt(r['customer_id']);
+    final amtCtrl = TextEditingController(text: _toDouble(r['amount']).toStringAsFixed(2));
+    String mode = (r['mode'] ?? 'Cash').toString();
+
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (_) => StatefulBuilder(
+        builder: (ctx, setS) => AlertDialog(
+          title: Text('Edit ${r['receipt_no']}'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              TextField(controller: amtCtrl, keyboardType: const TextInputType.numberWithOptions(decimal: true), decoration: const InputDecoration(labelText: 'Amount (₹)')),
+              const SizedBox(height: 8),
+              DropdownButtonFormField<String>(
+                value: mode,
+                items: const [
+                  DropdownMenuItem(value: 'Cash', child: Text('Cash')),
+                  DropdownMenuItem(value: 'Cheque', child: Text('Cheque')),
+                  DropdownMenuItem(value: 'UPI / Card', child: Text('UPI / Card')),
+                  DropdownMenuItem(value: 'Other', child: Text('Other')),
+                ],
+                onChanged: (v) => setS(() => mode = v ?? 'Cash'),
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+            ElevatedButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Update')),
+          ],
+        ),
+      ),
+    );
+    if (ok != true) return;
+    final newAmt = _round2(double.tryParse(amtCtrl.text.trim()) ?? 0);
+    if (newAmt <= 0) return;
+
+    final db = await AppDatabase.instance.db;
+    await db.update('payments', {'amount': newAmt, 'mode': mode}, where: 'id = ?', whereArgs: [payId]);
+    await db.update('ledger_entries', {'credit': newAmt, 'note': '${r['receipt_no']} ($mode)'}, where: "entry_type = 'PAYMENT' AND ref_id = ?", whereArgs: [payId]);
+    await _recalculateCustomerLedger(db, cid);
+    await _load();
+  }
+
   @override
   Widget build(BuildContext context) {
-    final list = _tab == 0 ? _dos : _invs;
+    final list = _tab == 0 ? _dos : (_tab == 1 ? _invs : _rcps);
     return Scaffold(
-      appBar: AppBar(title: const Text('D.O. & Bill Registers')),
+      appBar: AppBar(title: const Text('D.O., Bill & Receipt Register')),
       body: Column(
         children: [
-          Row(children: [
-            Expanded(child: ChoiceChip(label: const Text('D.O. Register'), selected: _tab == 0, onSelected: (_) => setState(() => _tab = 0))),
-            Expanded(child: ChoiceChip(label: const Text('Bill Register'), selected: _tab == 1, onSelected: (_) => setState(() => _tab = 1))),
-            if (_tab == 0) Checkbox(value: _showCancelled, onChanged: (v) { setState(() => _showCancelled = v ?? true); _load(); }),
-          ]),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+            child: Row(children: [
+              Expanded(child: ChoiceChip(label: const Text('D.O.'), selected: _tab == 0, onSelected: (_) => setState(() => _tab = 0))),
+              const SizedBox(width: 6),
+              Expanded(child: ChoiceChip(label: const Text('Bills'), selected: _tab == 1, onSelected: (_) => setState(() => _tab = 1))),
+              const SizedBox(width: 6),
+              Expanded(child: ChoiceChip(label: const Text('Receipts'), selected: _tab == 2, onSelected: (_) => setState(() => _tab = 2))),
+              if (_tab == 0)
+                Checkbox(value: _showCancelled, onChanged: (v) { setState(() => _showCancelled = v ?? true); _load(); }),
+            ]),
+          ),
           Expanded(
             child: ListView.builder(
               itemCount: list.length,
               itemBuilder: (_, i) {
                 final r = list[i];
                 final cancelled = _tab == 0 && r['status'] == 'CANCELLED';
+                final title = _tab == 0
+                    ? '${r['do_no']} • ${r['customer_name']}'
+                    : (_tab == 1 ? '${r['invoice_no']} • ${r['customer_name']}' : '${r['receipt_no']} • ${r['customer_name']}');
+                final subtitle = _tab == 0
+                    ? '${r['status']} • ${_shortDate(r['created_at'])}'
+                    : (_tab == 1 ? 'Pending: ₹${_toDouble(r['pending_amount']).toStringAsFixed(2)} • ${_shortDate(r['created_at'])}' : '${r['mode']} • ${_shortDate(r['created_at'])}');
+                final amt = _toDouble(_tab == 2 ? r['amount'] : r['total_amount']);
                 return Opacity(
                   opacity: cancelled ? 0.45 : 1.0,
-                  child: ListTile(
-                    title: Text(_tab == 0 ? '${r['do_no']} • ${r['customer_name']}' : '${r['invoice_no']} • ${r['customer_name']}'),
-                    subtitle: Text(_tab == 0 ? '${r['status']} • ${_shortDate(r['created_at'])}' : 'Pending: ₹${_toDouble(r['pending_amount']).toStringAsFixed(2)}'),
-                    trailing: Row(mainAxisSize: MainAxisSize.min, children: [
-                      Text('₹${_toDouble(r['total_amount']).toStringAsFixed(2)}'),
-                      if (_tab == 0 && r['status'] == 'PENDING' && _toInt(r['billed']) == 0)
-                        IconButton(icon: const Icon(Icons.cancel_outlined), onPressed: () => _cancelDo(r)),
-                    ]),
-                    onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => DocCopyScreen(docType: _tab == 0 ? 'DO' : 'INV', docId: _toInt(r['id'])))),
+                  child: Card(
+                    margin: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                    child: ListTile(
+                      title: Text(title, style: const TextStyle(fontWeight: FontWeight.w600)),
+                      subtitle: Text(subtitle),
+                      trailing: Row(mainAxisSize: MainAxisSize.min, children: [
+                        Text('₹${amt.toStringAsFixed(2)}', style: const TextStyle(fontWeight: FontWeight.bold)),
+                        if (_tab == 0 && !cancelled && _toInt(r['billed']) == 0) ...[
+                          IconButton(
+                            icon: const Icon(Icons.edit_outlined, color: _kForest),
+                            onPressed: () async {
+                              await Navigator.push(context, MaterialPageRoute(builder: (_) => DocBuilderScreen(docType: 'DO', editDocId: _toInt(r['id']))));
+                              await _load();
+                            },
+                          ),
+                          IconButton(icon: const Icon(Icons.cancel_outlined, color: _kDebitRed), onPressed: () => _cancelDo(r)),
+                        ],
+                        if (_tab == 1)
+                          IconButton(
+                            icon: const Icon(Icons.edit_outlined, color: _kForest),
+                            onPressed: () async {
+                              await Navigator.push(context, MaterialPageRoute(builder: (_) => DocBuilderScreen(docType: 'INV', editDocId: _toInt(r['id']))));
+                              await _load();
+                            },
+                          ),
+                        if (_tab == 2)
+                          IconButton(
+                            icon: const Icon(Icons.edit_outlined, color: _kForest),
+                            onPressed: () => _editReceipt(r),
+                          ),
+                      ]),
+                      onTap: () {
+                        if (_tab == 0) {
+                          Navigator.push(context, MaterialPageRoute(builder: (_) => DocCopyScreen(docType: 'DO', docId: _toInt(r['id']))));
+                        } else if (_tab == 1) {
+                          Navigator.push(context, MaterialPageRoute(builder: (_) => DocCopyScreen(docType: 'INV', docId: _toInt(r['id']))));
+                        } else {
+                          Navigator.push(context, MaterialPageRoute(builder: (_) => ReceiptPreviewScreen(paymentId: _toInt(r['id']))));
+                        }
+                      },
+                    ),
                   ),
                 );
               },
@@ -1152,9 +1429,8 @@ class _RegistersScreenState extends State<RegistersScreen> {
   }
 }
 
-// ---------------- GREEN/GOLD DOC COPY (DO & INVOICE) ----------------
 class DocCopyScreen extends StatefulWidget {
-  final String docType; // 'DO' or 'INV'
+  final String docType;
   final int docId;
   const DocCopyScreen({super.key, required this.docType, required this.docId});
 
@@ -1258,7 +1534,10 @@ class _DocCopyScreenState extends State<DocCopyScreen> {
         title: Text(isDo ? 'Delivery Order Copy' : 'Invoice Copy'),
         actions: [
           if (d != null)
-            IconButton(icon: const Icon(Icons.share), onPressed: () async => Printing.sharePdf(bytes: await _pdfBytes(), filename: '${isDo ? d['do_no'] : d['invoice_no']}.pdf')),
+            IconButton(
+              icon: const Icon(Icons.share),
+              onPressed: () async => Printing.sharePdf(bytes: await _pdfBytes(), filename: '${isDo ? d['do_no'] : d['invoice_no']}.pdf'),
+            ),
         ],
       ),
       body: d == null
@@ -1301,7 +1580,6 @@ class _DocCopyScreenState extends State<DocCopyScreen> {
   }
 }
 
-// ---------------- CUSTOMER LEDGER + T-ACCOUNT ----------------
 class CustomerLedgerScreen extends StatefulWidget {
   const CustomerLedgerScreen({super.key});
 
@@ -1431,12 +1709,13 @@ class _CustomerTAccountScreenState extends State<CustomerTAccountScreen> {
     for (final inv in invs) {
       final invId = _toInt(inv['id']);
       final allocs = await db.rawQuery(
-        'SELECT pa.allocated_amount, p.receipt_no, p.created_at FROM payment_allocations pa JOIN payments p ON p.id = pa.payment_id WHERE pa.invoice_id = ? ORDER BY pa.id ASC',
+        'SELECT pa.payment_id, pa.allocated_amount, p.receipt_no, p.created_at FROM payment_allocations pa JOIN payments p ON p.id = pa.payment_id WHERE pa.invoice_id = ? ORDER BY pa.id ASC',
         [invId],
       );
       final totalAmt = _toDouble(inv['total_amount']);
       final pending = _toDouble(inv['pending_amount']);
       blocks.add({
+        'invoice_id': invId,
         'invoice_no': inv['invoice_no'].toString(),
         'date': _shortDate(inv['created_at']),
         'debit': totalAmt,
@@ -1501,21 +1780,9 @@ class _CustomerTAccountScreenState extends State<CustomerTAccountScreen> {
     final now = DateTime.now().toIso8601String();
     final rcpNo = await AppDatabase.instance.nextSerial('RCP');
     final newBal = _round2(pending - amt);
-    await db.update('customers', {'balance': newBal}, where: 'id = ?', whereArgs: [widget.customerId]);
     final payId = await db.insert('payments', {'receipt_no': rcpNo, 'customer_id': widget.customerId, 'amount': amt, 'mode': res['mode'].toString(), 'note': '', 'old_balance': pending, 'new_balance': newBal, 'created_at': now});
-
-    double rem = amt;
-    final invs = await db.query('invoices', where: 'customer_id = ? AND pending_amount > 0', whereArgs: [widget.customerId], orderBy: 'created_at ASC, id ASC');
-    for (final inv in invs) {
-      if (rem <= 0) break;
-      final p = _toDouble(inv['pending_amount']);
-      final applied = rem >= p ? p : rem;
-      await db.update('invoices', {'paid_amount': _round2(_toDouble(inv['paid_amount']) + applied), 'pending_amount': _round2(p - applied)}, where: 'id = ?', whereArgs: [inv['id']]);
-      await db.insert('payment_allocations', {'payment_id': payId, 'invoice_id': _toInt(inv['id']), 'allocated_amount': applied, 'created_at': now});
-      rem = _round2(rem - applied);
-    }
-
     await db.insert('ledger_entries', {'customer_id': widget.customerId, 'entry_type': 'PAYMENT', 'ref_id': payId, 'debit': 0, 'credit': amt, 'note': rcpNo, 'created_at': now});
+    await _recalculateCustomerLedger(db, widget.customerId);
     await _load();
     if (mounted) Navigator.push(context, MaterialPageRoute(builder: (_) => ReceiptPreviewScreen(paymentId: payId)));
   }
@@ -1566,7 +1833,7 @@ class _CustomerTAccountScreenState extends State<CustomerTAccountScreen> {
                 ListTile(
                   tileColor: Colors.white,
                   title: Text('Pending: ₹${_toDouble(c['balance']).toStringAsFixed(2)}', style: const TextStyle(fontWeight: FontWeight.bold, color: _kDebitRed)),
-                  subtitle: const Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [Text('CREDIT / JAMA (Left)'), Text('DEBIT / NAAM (Right)')]),
+                  subtitle: const Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [Text('CREDIT / JAMA (Tap to open Receipt)'), Text('DEBIT / NAAM (Tap to open Bill)')]),
                 ),
                 Expanded(
                   child: ListView.builder(
@@ -1575,6 +1842,7 @@ class _CustomerTAccountScreenState extends State<CustomerTAccountScreen> {
                       final b = _blocks[i];
                       final credits = b['credits'] as RowList;
                       final settled = b['settled'] == true;
+                      final invId = _toInt(b['invoice_id']);
                       return Container(
                         decoration: BoxDecoration(color: Colors.white, border: Border(bottom: BorderSide(width: settled ? 2.5 : 0.6, color: settled ? _kForest : Colors.black12))),
                         padding: const EdgeInsets.all(10),
@@ -1582,16 +1850,27 @@ class _CustomerTAccountScreenState extends State<CustomerTAccountScreen> {
                           Expanded(
                             child: Column(
                               crossAxisAlignment: CrossAxisAlignment.start,
-                              children: credits.isEmpty ? [const Text('-', style: TextStyle(color: Colors.black38))] : credits.map((x) => Text('${_shortDate(x['created_at'])} • ₹${_toDouble(x['allocated_amount']).toStringAsFixed(0)}', style: const TextStyle(color: _kForest, fontSize: 12))).toList(),
+                              children: credits.isEmpty
+                                  ? [const Text('-', style: TextStyle(color: Colors.black38))]
+                                  : credits.map((x) => InkWell(
+                                        onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => ReceiptPreviewScreen(paymentId: _toInt(x['payment_id'])))),
+                                        child: Padding(
+                                          padding: const EdgeInsets.symmetric(vertical: 2),
+                                          child: Text('${_shortDate(x['created_at'])} • ₹${_toDouble(x['allocated_amount']).toStringAsFixed(0)}', style: const TextStyle(color: _kForest, fontSize: 12, decoration: TextDecoration.underline)),
+                                        ),
+                                      )).toList(),
                             ),
                           ),
                           const SizedBox(width: 8),
                           Expanded(
-                            child: Column(crossAxisAlignment: CrossAxisAlignment.end, children: [
-                              Text('${b['invoice_no']} (${b['date']})', style: const TextStyle(fontSize: 11, color: Colors.black54)),
-                              Text('₹${_toDouble(b['debit']).toStringAsFixed(0)}', style: const TextStyle(fontWeight: FontWeight.bold, color: _kDebitRed)),
-                              if (!settled) Text('Pend: ₹${_toDouble(b['pending']).toStringAsFixed(0)}', style: const TextStyle(fontSize: 11)),
-                            ]),
+                            child: InkWell(
+                              onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => DocCopyScreen(docType: 'INV', docId: invId))),
+                              child: Column(crossAxisAlignment: CrossAxisAlignment.end, children: [
+                                Text('${b['invoice_no']} (${b['date']})', style: const TextStyle(fontSize: 11, color: Colors.black54)),
+                                Text('₹${_toDouble(b['debit']).toStringAsFixed(0)}', style: const TextStyle(fontWeight: FontWeight.bold, color: _kDebitRed, decoration: TextDecoration.underline)),
+                                if (!settled) Text('Pend: ₹${_toDouble(b['pending']).toStringAsFixed(0)}', style: const TextStyle(fontSize: 11)),
+                              ]),
+                            ),
                           ),
                         ]),
                       );
@@ -1604,7 +1883,6 @@ class _CustomerTAccountScreenState extends State<CustomerTAccountScreen> {
   }
 }
 
-// ---------------- VOUCHER-BOOK RECEIPT (MATCHING ATTACHED FORMAT + FOREST/GOLD) ----------------
 class ReceiptPreviewScreen extends StatefulWidget {
   final int paymentId;
   const ReceiptPreviewScreen({super.key, required this.paymentId});
@@ -1665,11 +1943,9 @@ class _ReceiptPreviewScreenState extends State<ReceiptPreviewScreen> {
                   flex: 3,
                   child: pw.Column(crossAxisAlignment: pw.CrossAxisAlignment.start, children: [
                     pw.Text('Received from: ${p['customer_name']}'),
-                    pw.SizedBox(height: 8),
-                    pw.Text('the sum of Rupees: ${_amountInWords(amt)}'),
-                    pw.SizedBox(height: 8),
-                    pw.Text('for: ${(p['note'] ?? '').toString().isEmpty ? 'Khata Payment' : p['note']}'),
-                    pw.SizedBox(height: 18),
+                    pw.SizedBox(height: 10),
+                    pw.Text('In word: ${_amountInWords(amt)}'),
+                    pw.SizedBox(height: 22),
                     pw.Text('Signature: Authorized (${s['owner_name'] ?? ''})'),
                   ]),
                 ),
@@ -1743,11 +2019,10 @@ class _ReceiptPreviewScreenState extends State<ReceiptPreviewScreen> {
                             flex: 3,
                             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                               _voucherLine('Received from', '${p['customer_name']}'),
-                              _voucherLine('the sum of Rupees', _amountInWords(_toDouble(p['amount']))),
-                              _voucherLine('for', (p['note'] ?? '').toString().isEmpty ? 'Khata Payment' : '${p['note']}'),
+                              _voucherLine('In word', _amountInWords(_toDouble(p['amount']))),
                               const SizedBox(height: 10),
                               const Text('Signature', style: TextStyle(fontSize: 12, color: Colors.black54)),
-                              Container(width: 170, height: 56, decoration: BoxDecoration(border: Border(bottom: BorderSide(color: Colors.black54))), child: CustomPaint(painter: _SigPainter(strokes))),
+                              Container(width: 170, height: 56, decoration: const BoxDecoration(border: Border(bottom: BorderSide(color: Colors.black54))), child: CustomPaint(painter: _SigPainter(strokes))),
                             ]),
                           ),
                           const SizedBox(width: 12),
@@ -1792,7 +2067,6 @@ class _ReceiptPreviewScreenState extends State<ReceiptPreviewScreen> {
       ]);
 }
 
-// ---------------- AREA PENDING A4 PDF (3-COLUMN) ----------------
 class AreaPendingScreen extends StatefulWidget {
   const AreaPendingScreen({super.key});
 
@@ -1891,7 +2165,7 @@ class _AreaPendingScreenState extends State<AreaPendingScreen> {
               if (d != null) { setState(() => _asOn = d); _load(); }
             },
           ),
-          IconButton(icon: const Icon(Icons.share), onPressed: () async => Printing.sharePdf(bytes: await _pdf(), filename: 'area_pending_${_fmtDate(_asOn)}.pdf')),
+          IconButton(icon: const Icon(Icons.picture_as_pdf), onPressed: () async => Printing.sharePdf(bytes: await _pdf(), filename: 'area_pending_${_fmtDate(_asOn)}.pdf')),
         ],
       ),
       body: Column(
@@ -1934,7 +2208,19 @@ class _AreaPendingScreenState extends State<AreaPendingScreen> {
   }
 }
 
-// ---------------- HELPERS ----------------
+
+Future<void> _sharePdfAsJpg(Uint8List pdfBytes, String fileBaseName) async {
+  final pages = Printing.raster(pdfBytes, dpi: 180);
+  await for (final page in pages) {
+    final jpgBytes = await page.toJpeg(quality: 90);
+    final dir = await getTemporaryDirectory();
+    final file = File('${dir.path}/$fileBaseName.jpg');
+    await file.writeAsBytes(jpgBytes, flush: true);
+    await Share.shareXFiles([XFile(file.path, mimeType: 'image/jpeg')], text: fileBaseName);
+    break;
+  }
+}
+
 double _toDouble(Object? v) => v is num ? v.toDouble() : double.tryParse(v?.toString() ?? '') ?? 0.0;
 int _toInt(Object? v) => v is int ? v : (v is num ? v.toInt() : int.tryParse(v?.toString() ?? '') ?? 0);
 double _round2(double v) => double.parse(v.toStringAsFixed(2));
@@ -1949,4 +2235,44 @@ StrokeList _decodeStrokes(String raw) {
     return [];
   }
 }
-String _amountInWords(double amt) => 'Rupees ${amt.floor()} Only';
+
+String _amountInWords(double amt) {
+  int n = amt.floor();
+  if (n == 0) return 'Zero Only /-';
+  const ones = [
+    '', 'One', 'Two', 'Three', 'Four', 'Five', 'Six', 'Seven', 'Eight', 'Nine',
+    'Ten', 'Eleven', 'Twelve', 'Thirteen', 'Fourteen', 'Fifteen', 'Sixteen',
+    'Seventeen', 'Eighteen', 'Nineteen'
+  ];
+  const tens = ['', '', 'Twenty', 'Thirty', 'Forty', 'Fifty', 'Sixty', 'Seventy', 'Eighty', 'Ninety'];
+
+  String twoDigits(int num) {
+    if (num < 20) return ones[num];
+    final t = tens[num ~/ 10];
+    final o = ones[num % 10];
+    return o.isEmpty ? t : '$t $o';
+  }
+
+  String threeDigits(int num) {
+    final h = num ~/ 100;
+    final rem = num % 100;
+    if (h == 0) return twoDigits(rem);
+    if (rem == 0) return '${ones[h]} Hundred';
+    return '${ones[h]} Hundred ${twoDigits(rem)}';
+  }
+
+  final parts = <String>[];
+  final crore = n ~/ 10000000;
+  n %= 10000000;
+  final lakh = n ~/ 100000;
+  n %= 100000;
+  final thousand = n ~/ 1000;
+  n %= 1000;
+
+  if (crore > 0) parts.add('${twoDigits(crore)} Crore');
+  if (lakh > 0) parts.add('${twoDigits(lakh)} Lakh');
+  if (thousand > 0) parts.add('${twoDigits(thousand)} Thousand');
+  if (n > 0) parts.add(threeDigits(n));
+
+  return '${parts.join(' ')} Only /-';
+}
