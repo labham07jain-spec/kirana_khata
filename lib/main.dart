@@ -491,8 +491,7 @@ Future<void> _recalculateCustomerLedger(Database db, int customerId) async {
     for (final inv in invs) _toInt(inv['id']): 0.0,
   };
 
-  final jDate = (res['date'] as DateTime?) ?? DateTime.now();
-    final now = DateTime(jDate.year, jDate.month, jDate.day, 12, 0, 0).toIso8601String();
+  final now = DateTime.now().toIso8601String();
   for (final pay in pays) {
     final payId = _toInt(pay['id']);
     final amt = _round2(_toDouble(pay['amount']));
@@ -1833,7 +1832,8 @@ class _CustomerTAccountScreenState extends State<CustomerTAccountScreen> {
     }
 
     final db = await AppDatabase.instance.db;
-    final now = DateTime.now().toIso8601String();
+    final jDate = (res['date'] as DateTime?) ?? DateTime.now();
+    final now = DateTime(jDate.year, jDate.month, jDate.day, 12, 0, 0).toIso8601String();
     final rcpNo = await AppDatabase.instance.nextSerial('RCP');
     final newBal = _round2(pending - amt);
     final payId = await db.insert('payments', {'receipt_no': rcpNo, 'customer_id': widget.customerId, 'amount': amt, 'mode': res['mode'].toString(), 'note': '', 'old_balance': pending, 'new_balance': newBal, 'created_at': now});
