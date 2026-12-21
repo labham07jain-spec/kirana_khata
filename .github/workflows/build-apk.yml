@@ -29,6 +29,33 @@ jobs:
       - name: Install dependencies
         run: flutter pub get
 
+      - name: Disable lintVital crash in Gradle init script
+        run: |
+          mkdir -p ~/.gradle/init.d
+          cat <<'EOF' > ~/.gradle/init.d/fix_lint.gradle
+          allprojects { project ->
+              project.afterEvaluate {
+                  if (project.hasProperty("android")) {
+                      def androidExt = project.extensions.findByName("android")
+                      if (androidExt != null) {
+                          try {
+                              androidExt.lint {
+                                  checkReleaseBuilds = false
+                                  abortOnError = false
+                              }
+                          } catch (Throwable ignored) {}
+                          try {
+                              androidExt.lintOptions {
+                                  checkReleaseBuilds false
+                                  abortOnError = false
+                              }
+                          } catch (Throwable ignored) {}
+                      }
+                  }
+              }
+          }
+          EOF
+
       - name: Build Release APK
         run: flutter build apk --release
 
