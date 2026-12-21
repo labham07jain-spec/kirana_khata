@@ -1,6 +1,8 @@
 import 'dart:convert';
+import 'dart:ui' as ui;
 import 'dart:typed_data';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
 import 'package:printing/printing.dart';
@@ -1483,6 +1485,7 @@ class DocCopyScreen extends StatefulWidget {
 }
 
 class _DocCopyScreenState extends State<DocCopyScreen> {
+  final GlobalKey _captureKey = GlobalKey();
   RowMap? _doc;
   RowList _items = [];
   RowMap? _shop;
@@ -1580,45 +1583,59 @@ class _DocCopyScreenState extends State<DocCopyScreen> {
           if (d != null)
             IconButton(
               icon: const Icon(Icons.share),
-              onPressed: () async => Printing.sharePdf(bytes: await _pdfBytes(), filename: '${isDo ? d['do_no'] : d['invoice_no']}.pdf'),
+              tooltip: 'Share JPG',
+              onPressed: () async => _shareBoundaryAsJpg(
+                _captureKey,
+                '${isDo ? d['do_no'] : d['invoice_no']}',
+                context: context,
+              ),
             ),
         ],
       ),
       body: d == null
           ? const Center(child: CircularProgressIndicator())
-          : ListView(
+          : SingleChildScrollView(
               padding: const EdgeInsets.all(12),
-              children: [
-                Container(
-                  padding: const EdgeInsets.all(14),
-                  decoration: BoxDecoration(color: _kForest, borderRadius: BorderRadius.circular(14)),
-                  child: Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
-                    Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                      Text('${s['shop_name'] ?? 'Kirana Khata'}', style: const TextStyle(color: _kGold, fontSize: 18, fontWeight: FontWeight.bold)),
-                      Text('${s['address'] ?? ''} • ${s['phone'] ?? ''}', style: const TextStyle(color: Colors.white70, fontSize: 12)),
-                    ])),
-                    Text(isDo ? 'DELIVERY\nORDER' : 'INVOICE', textAlign: TextAlign.right, style: const TextStyle(color: _kGold, fontWeight: FontWeight.bold, fontSize: 16)),
-                  ]),
-                ),
-                Card(
-                  margin: const EdgeInsets.only(top: 10),
-                  child: Padding(
-                    padding: const EdgeInsets.all(12),
-                    child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                      Text('To: ${d['customer_name']} (${d['area'] ?? ''})', style: const TextStyle(fontWeight: FontWeight.bold)),
-                      Text('No: ${isDo ? d['do_no'] : d['invoice_no']}  •  Date: ${_shortDate(d['created_at'])}'),
-                      const Divider(),
-                      ..._items.map((it) => ListTile(dense: true, title: Text('${it['item_name']}'), subtitle: Text('${it['entered_qty']} ${it['sold_unit']} × ₹${_toDouble(it['rate_snapshot']).toStringAsFixed(2)}'), trailing: Text('₹${_toDouble(it['line_total']).toStringAsFixed(2)}'))),
-                      const Divider(),
-                      Align(alignment: Alignment.centerRight, child: Column(crossAxisAlignment: CrossAxisAlignment.end, children: [
-                        Text('Total: ₹${_toDouble(d['total_amount']).toStringAsFixed(2)}', style: const TextStyle(fontWeight: FontWeight.bold)),
-                        if (!isDo) Text('Paid: ₹${_toDouble(d['paid_amount']).toStringAsFixed(2)}'),
-                        Text('Balance Due: ₹${(isDo ? _toDouble(d['total_amount']) : _toDouble(d['pending_amount'])).toStringAsFixed(2)}', style: const TextStyle(color: _kDebitRed, fontWeight: FontWeight.bold)),
-                      ])),
-                    ]),
+              child: RepaintBoundary(
+                key: _captureKey,
+                child: Container(
+                  color: _kSurface,
+                  padding: const EdgeInsets.all(6),
+                  child: Column(
+                    children: [
+                      Container(
+                        padding: const EdgeInsets.all(14),
+                        decoration: BoxDecoration(color: _kForest, borderRadius: BorderRadius.circular(14)),
+                        child: Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
+                          Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                            Text('${s['shop_name'] ?? 'Kirana Khata'}', style: const TextStyle(color: _kGold, fontSize: 18, fontWeight: FontWeight.bold)),
+                            Text('${s['address'] ?? ''} • ${s['phone'] ?? ''}', style: const TextStyle(color: Colors.white70, fontSize: 12)),
+                          ])),
+                          Text(isDo ? 'DELIVERY\nORDER' : 'INVOICE', textAlign: TextAlign.right, style: const TextStyle(color: _kGold, fontWeight: FontWeight.bold, fontSize: 16)),
+                        ]),
+                      ),
+                      Card(
+                        margin: const EdgeInsets.only(top: 10),
+                        child: Padding(
+                          padding: const EdgeInsets.all(12),
+                          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                            Text('To: ${d['customer_name']} (${d['area'] ?? ''})', style: const TextStyle(fontWeight: FontWeight.bold)),
+                            Text('No: ${isDo ? d['do_no'] : d['invoice_no']}  •  Date: ${_shortDate(d['created_at'])}'),
+                            const Divider(),
+                            ..._items.map((it) => ListTile(dense: true, title: Text('${it['item_name']}'), subtitle: Text('${it['entered_qty']} ${it['sold_unit']} × ₹${_toDouble(it['rate_snapshot']).toStringAsFixed(2)}'), trailing: Text('₹${_toDouble(it['line_total']).toStringAsFixed(2)}'))),
+                            const Divider(),
+                            Align(alignment: Alignment.centerRight, child: Column(crossAxisAlignment: CrossAxisAlignment.end, children: [
+                              Text('Total: ₹${_toDouble(d['total_amount']).toStringAsFixed(2)}', style: const TextStyle(fontWeight: FontWeight.bold)),
+                              if (!isDo) Text('Paid: ₹${_toDouble(d['paid_amount']).toStringAsFixed(2)}'),
+                              Text('Balance Due: ₹${(isDo ? _toDouble(d['total_amount']) : _toDouble(d['pending_amount'])).toStringAsFixed(2)}', style: const TextStyle(color: _kDebitRed, fontWeight: FontWeight.bold)),
+                            ])),
+                          ]),
+                        ),
+                      ),
+                    ],
                   ),
                 ),
-              ],
+              ),
             ),
     );
   }
@@ -1948,6 +1965,7 @@ class ReceiptPreviewScreen extends StatefulWidget {
 }
 
 class _ReceiptPreviewScreenState extends State<ReceiptPreviewScreen> {
+  final GlobalKey _receiptCaptureKey = GlobalKey();
   RowMap? _pay;
   RowMap? _shop;
 
@@ -2037,14 +2055,25 @@ class _ReceiptPreviewScreenState extends State<ReceiptPreviewScreen> {
       appBar: AppBar(
         title: const Text('Payment Receipt'),
         actions: [
-          if (p != null) IconButton(icon: const Icon(Icons.share), onPressed: () async => Printing.sharePdf(bytes: await _pdf(), filename: '${p['receipt_no']}.pdf')),
+          if (p != null)
+            IconButton(
+              icon: const Icon(Icons.share),
+              tooltip: 'Share JPG',
+              onPressed: () async => _shareBoundaryAsJpg(
+                _receiptCaptureKey,
+                '${p['receipt_no']}',
+                context: context,
+              ),
+            ),
         ],
       ),
       body: p == null
           ? const Center(child: CircularProgressIndicator())
           : SingleChildScrollView(
               padding: const EdgeInsets.all(14),
-              child: Card(
+              child: RepaintBoundary(
+                key: _receiptCaptureKey,
+                child: Card(
                 child: Column(
                   children: [
                     Container(
@@ -2112,10 +2141,8 @@ class _ReceiptPreviewScreenState extends State<ReceiptPreviewScreen> {
                 ),
               ),
             ),
-    );
-  }
-
-  Widget _voucherLine(String label, String value) => Padding(
+              ),
+    );  Widget _voucherLine(String label, String value) => Padding(
         padding: const EdgeInsets.only(bottom: 10),
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           Text('$label: $value', style: const TextStyle(fontSize: 13.5)),
@@ -2272,25 +2299,47 @@ class _AreaPendingScreenState extends State<AreaPendingScreen> {
 }
 
 
-Future<void> _sharePdfAsJpg(Uint8List pdfBytes, String fileBaseName) async {
+Future<void> _shareBoundaryAsJpg(
+  GlobalKey boundaryKey,
+  String fileBaseName, {
+  BuildContext? context,
+}) async {
   try {
-    final pages = Printing.raster(pdfBytes, dpi: 180);
-    await for (final page in pages) {
-      final pngBytes = await page.toPng();
-      final decoded = img_pkg.decodeImage(pngBytes);
-      final outBytes = decoded != null
-          ? Uint8List.fromList(img_pkg.encodeJpg(decoded, quality: 88))
-          : pngBytes;
-      final ext = decoded != null ? 'jpg' : 'png';
-      final mime = decoded != null ? 'image/jpeg' : 'image/png';
-      final dir = await getTemporaryDirectory();
-      final file = File('${dir.path}/$fileBaseName.$ext');
-      await file.writeAsBytes(outBytes, flush: true);
-      await Share.shareXFiles([XFile(file.path, mimeType: mime)], text: fileBaseName);
-      break;
+    await WidgetsBinding.instance.endOfFrame;
+    final obj = boundaryKey.currentContext?.findRenderObject();
+    if (obj is! RenderRepaintBoundary) {
+      if (context != null && context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Preview render nahi hua, dobara try karein.')),
+        );
+      }
+      return;
     }
-  } catch (_) {
-    await Printing.sharePdf(bytes: pdfBytes, filename: '$fileBaseName.pdf');
+    final ui.Image image = await obj.toImage(pixelRatio: 3.0);
+    final ByteData? byteData = await image.toByteData(format: ui.ImageByteFormat.png);
+    image.dispose();
+    if (byteData == null) return;
+    final pngBytes = byteData.buffer.asUint8List();
+    final decoded = img_pkg.decodeImage(pngBytes);
+    final jpgBytes = decoded != null
+        ? Uint8List.fromList(img_pkg.encodeJpg(decoded, quality: 90))
+        : pngBytes;
+    final ext = decoded != null ? 'jpg' : 'png';
+    final mime = decoded != null ? 'image/jpeg' : 'image/png';
+    final safeName = fileBaseName.replaceAll(RegExp(r'[^A-Za-z0-9_-]'), '_');
+    final dir = await getTemporaryDirectory();
+    final file = File('${dir.path}/$safeName.$ext');
+    await file.writeAsBytes(jpgBytes, flush: true);
+    await Share.shareXFiles(
+      [XFile(file.path, mimeType: mime, name: '$safeName.$ext')],
+      text: safeName,
+    );
+  } catch (e) {
+    if (context != null && context.mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('JPG share error: $e')),
+      );
+    }
   }
 }
 
