@@ -1,5 +1,5 @@
 name: kirana_khata
-description: Offline Kirana & Wholesale Khata, D.O., Billing, FIFO Ledger and PDF Reporting App.
+description: Offline Kirana & Wholesale Khata, D.O., Billing, FIFO Ledger and PDF/JPG Reporting App.
 publish_to: 'none'
 version: 1.0.0+1
 
@@ -13,6 +13,8 @@ dependencies:
   path: ^1.9.1
   pdf: ^3.11.1
   printing: ^5.13.4
+  share_plus: ^10.1.4
+  path_provider: ^2.1.5
 
 dev_dependencies:
   flutter_test:
