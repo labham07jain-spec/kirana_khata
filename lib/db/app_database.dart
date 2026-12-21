@@ -19,7 +19,7 @@ class AppDatabase {
 
     return openDatabase(
       path,
-      version: 4,
+      version: 5,
       onCreate: _onCreate,
       onUpgrade: _onUpgrade,
     );
@@ -35,6 +35,7 @@ class AppDatabase {
         address TEXT NOT NULL DEFAULT '',
         gst_no TEXT NOT NULL DEFAULT '',
         signature_json TEXT NOT NULL DEFAULT '[]',
+        signature_image_base64 TEXT NOT NULL DEFAULT '',
         updated_at TEXT NOT NULL
       )
     ''');
@@ -192,6 +193,10 @@ class AppDatabase {
   Future<void> _onUpgrade(Database db, int oldVersion, int newVersion) async {
     if (oldVersion < 4) {
       await _onCreate(db, newVersion);
+    } else if (oldVersion < 5) {
+      try {
+        await db.execute("ALTER TABLE shop_profile ADD COLUMN signature_image_base64 TEXT NOT NULL DEFAULT ''");
+      } catch (_) {}
     }
   }
 
