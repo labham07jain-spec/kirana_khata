@@ -2141,8 +2141,11 @@ class _ReceiptPreviewScreenState extends State<ReceiptPreviewScreen> {
                 ),
               ),
             ),
-              ),
-    );  Widget _voucherLine(String label, String value) => Padding(
+          ),
+    );
+  }
+
+  Widget _voucherLine(String label, String value) => Padding(
         padding: const EdgeInsets.only(bottom: 10),
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           Text('$label: $value', style: const TextStyle(fontSize: 13.5)),
