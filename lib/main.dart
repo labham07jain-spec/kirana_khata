@@ -2212,11 +2212,12 @@ class _AreaPendingScreenState extends State<AreaPendingScreen> {
 Future<void> _sharePdfAsJpg(Uint8List pdfBytes, String fileBaseName) async {
   final pages = Printing.raster(pdfBytes, dpi: 180);
   await for (final page in pages) {
-    final jpgBytes = await page.toJpeg(quality: 90);
+    final img = page.asImage();
+    final pngBytes = await img.toPng();
     final dir = await getTemporaryDirectory();
-    final file = File('${dir.path}/$fileBaseName.jpg');
-    await file.writeAsBytes(jpgBytes, flush: true);
-    await Share.shareXFiles([XFile(file.path, mimeType: 'image/jpeg')], text: fileBaseName);
+    final file = File('${dir.path}/$fileBaseName.png');
+    await file.writeAsBytes(pngBytes, flush: true);
+    await Share.shareXFiles([XFile(file.path, mimeType: 'image/png')], text: fileBaseName);
     break;
   }
 }
