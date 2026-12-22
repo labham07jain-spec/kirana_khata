@@ -25,16 +25,12 @@ typedef PendingCard = Map<String, Object>;
 typedef CardList = List<PendingCard>;
 
 const Color _kForest = Color(0xFF1B5E20);
-const Color _kForestDark = Color(0xFF0A2410);
+const Color _kForestDark = Color(0xFF103A14);
 const Color _kGold = Color(0xFFF9E04B);
-const Color _kGoldSoft = Color(0x4DF9E04B);
-const Color _kSurface = Color(0xFF091B0E);
-const Color _kCardDark = Color(0xFF123019);
-const Color _kInputDark = Color(0xFF0E2614);
-const Color _kBorder = Color(0xFF2E5A36);
-const Color _kDebitRed = Color(0xFFFF6B6B);
+const Color _kSurface = Color(0xFFF3F6F3);
+const Color _kBorder = Color(0xFFD8E3D9);
+const Color _kDebitRed = Color(0xFFB71C1C);
 const Color _kPaper = Color(0xFFFFFFFF);
-const Color _kInkDark = Color(0xFF111B13);
 
 // Offline HMAC-SHA256 license secret (keep consistent with tools/license_key_gen.dart)
 const String _kLicenseSecret = 'KK_LABHAM_TENDUKHEDA_2026_SECRET_V1';
@@ -55,36 +51,25 @@ class KiranaKhataApp extends StatelessWidget {
       title: 'Kirana Khata',
       debugShowCheckedModeBanner: false,
       theme: ThemeData(
-        brightness: Brightness.dark,
-        colorScheme: const ColorScheme.dark(
-          primary: _kGold,
-          onPrimary: _kForestDark,
-          secondary: _kForest,
-          onSecondary: Colors.white,
-          surface: _kCardDark,
-          onSurface: Colors.white,
-        ),
+        colorScheme: ColorScheme.fromSeed(seedColor: _kForest, primary: _kForest),
         scaffoldBackgroundColor: _kSurface,
         useMaterial3: true,
         appBarTheme: const AppBarTheme(
-          backgroundColor: _kForestDark,
-          foregroundColor: _kGold,
+          backgroundColor: _kForest,
+          foregroundColor: Colors.white,
           elevation: 0,
-          shape: Border(bottom: BorderSide(color: _kGoldSoft, width: 1)),
         ),
         cardTheme: CardThemeData(
-          color: _kCardDark,
+          color: Colors.white,
           elevation: 0,
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(16),
-            side: const BorderSide(color: _kGoldSoft, width: 1),
+            side: const BorderSide(color: _kBorder),
           ),
         ),
         inputDecorationTheme: InputDecorationTheme(
           filled: true,
-          fillColor: _kInputDark,
-          labelStyle: const TextStyle(color: Colors.white70),
-          hintStyle: const TextStyle(color: Colors.white54),
+          fillColor: const Color(0xFFFAFDF9),
           isDense: true,
           border: OutlineInputBorder(
             borderRadius: BorderRadius.circular(10),
@@ -96,25 +81,17 @@ class KiranaKhataApp extends StatelessWidget {
           ),
           focusedBorder: OutlineInputBorder(
             borderRadius: BorderRadius.circular(10),
-            borderSide: const BorderSide(color: _kGold, width: 1.5),
+            borderSide: const BorderSide(color: _kForest, width: 1.5),
           ),
         ),
         elevatedButtonTheme: ElevatedButtonThemeData(
           style: ElevatedButton.styleFrom(
-            backgroundColor: _kGold,
-            foregroundColor: _kForestDark,
+            backgroundColor: _kForest,
+            foregroundColor: Colors.white,
             shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-            textStyle: const TextStyle(fontWeight: FontWeight.w700, fontSize: 15),
+            textStyle: const TextStyle(fontWeight: FontWeight.w600, fontSize: 15),
           ),
         ),
-        outlinedButtonTheme: OutlinedButtonThemeData(
-          style: OutlinedButton.styleFrom(
-            foregroundColor: _kGold,
-            side: const BorderSide(color: _kGoldSoft),
-            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-          ),
-        ),
-        dividerColor: _kGoldSoft,
       ),
       home: const StartupGate(),
     );
@@ -504,8 +481,8 @@ class _ShopSetupScreenState extends State<ShopSetupScreen> {
                   Container(
                     height: 120,
                     decoration: BoxDecoration(
-                      color: _kPaper,
-                      border: Border.all(color: _kGoldSoft),
+                      color: const Color(0xFFFAFDF9),
+                      border: Border.all(color: _kBorder),
                       borderRadius: BorderRadius.circular(12),
                     ),
                     child: GestureDetector(
@@ -924,8 +901,8 @@ class _Tile extends StatelessWidget {
             children: [
               Container(
                 padding: const EdgeInsets.all(10),
-                decoration: BoxDecoration(color: _kInputDark, borderRadius: BorderRadius.circular(12), border: Border.all(color: _kGoldSoft)),
-                child: Icon(icon, size: 28, color: _kGold),
+                decoration: BoxDecoration(color: const Color(0xFFEAF3EB), borderRadius: BorderRadius.circular(12)),
+                child: Icon(icon, size: 28, color: _kForest),
               ),
               const SizedBox(height: 8),
               Padding(
@@ -1049,6 +1026,112 @@ class _ItemsStockScreenState extends State<ItemsStockScreen> {
     await _load();
   }
 
+  Future<void> _editItemDialog(RowMap item) async {
+    final itemId = _toInt(item['id']);
+    final nameCtrl = TextEditingController(text: (item['name'] ?? '').toString());
+    final baseCtrl = TextEditingController(text: (item['base_unit'] ?? 'kg').toString());
+    final packLabelCtrl = TextEditingController(text: (item['pack_label'] ?? 'Bori').toString());
+    final packSizeCtrl = TextEditingController(text: _toDouble(item['pack_size']).toStringAsFixed(0));
+    final rateCtrl = TextEditingController(text: _toDouble(item['rate_per_base']).toStringAsFixed(2));
+    final packRateCtrl = TextEditingController(text: item['pack_rate'] == null ? '' : _toDouble(item['pack_rate']).toStringAsFixed(2));
+
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (_) => AlertDialog(
+        title: Text('Edit Item: ${item['name']}'),
+        content: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              TextField(controller: nameCtrl, decoration: const InputDecoration(labelText: 'Item Name *')),
+              const SizedBox(height: 8),
+              Row(children: [
+                Expanded(child: TextField(controller: baseCtrl, decoration: const InputDecoration(labelText: 'Base Unit'))),
+                const SizedBox(width: 8),
+                Expanded(child: TextField(controller: packLabelCtrl, decoration: const InputDecoration(labelText: 'Pack Label'))),
+              ]),
+              const SizedBox(height: 8),
+              Row(children: [
+                Expanded(child: TextField(controller: packSizeCtrl, keyboardType: const TextInputType.numberWithOptions(decimal: true), decoration: const InputDecoration(labelText: '1 Pack = ?'))),
+                const SizedBox(width: 8),
+                Expanded(child: TextField(controller: rateCtrl, keyboardType: const TextInputType.numberWithOptions(decimal: true), decoration: const InputDecoration(labelText: 'Rate / Base (₹)'))),
+              ]),
+              const SizedBox(height: 8),
+              TextField(controller: packRateCtrl, keyboardType: const TextInputType.numberWithOptions(decimal: true), decoration: const InputDecoration(labelText: 'Pack Rate (Opt ₹)')),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Cancel')),
+          ElevatedButton(onPressed: () => Navigator.pop(context, true), child: const Text('Update')),
+        ],
+      ),
+    );
+    if (ok != true || nameCtrl.text.trim().isEmpty) return;
+
+    final pSize = _round2(double.tryParse(packSizeCtrl.text.trim()) ?? 0);
+    final rate = _round2(double.tryParse(rateCtrl.text.trim()) ?? 0);
+    final pRateRaw = double.tryParse(packRateCtrl.text.trim());
+    final pRate = (pRateRaw != null && pRateRaw > 0) ? _round2(pRateRaw) : null;
+
+    final db = await AppDatabase.instance.db;
+    await db.transaction((txn) async {
+      await txn.update(
+        'items',
+        {
+          'name': nameCtrl.text.trim(),
+          'base_unit': baseCtrl.text.trim().isEmpty ? 'kg' : baseCtrl.text.trim(),
+          'pack_label': packLabelCtrl.text.trim().isEmpty ? 'Bori' : packLabelCtrl.text.trim(),
+          'pack_size': pSize,
+          'rate_per_base': rate,
+          'pack_rate': pRate,
+        },
+        where: 'id = ?',
+        whereArgs: [itemId],
+      );
+    });
+    await _load();
+  }
+
+  Future<void> _deleteItem(RowMap item) async {
+    final itemId = _toInt(item['id']);
+    final db = await AppDatabase.instance.db;
+    final invRef = await db.rawQuery('SELECT COUNT(*) AS c FROM invoice_items WHERE item_id = ?', [itemId]);
+    final doRef = await db.rawQuery('SELECT COUNT(*) AS c FROM delivery_order_items WHERE item_id = ?', [itemId]);
+    final refCount = _toInt(invRef.first['c']) + _toInt(doRef.first['c']);
+
+    if (!mounted) return;
+    if (refCount > 0) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Delete blocked: ${item['name']} $refCount bill/D.O. entries mein use ho chuka hai.')),
+      );
+      return;
+    }
+
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (_) => AlertDialog(
+        title: Text('Delete ${item['name']}?'),
+        content: const Text('Ye item aur uske stock movements permanent delete ho jayenge.'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Cancel')),
+          ElevatedButton(
+            style: ElevatedButton.styleFrom(backgroundColor: _kDebitRed),
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('Delete'),
+          ),
+        ],
+      ),
+    );
+    if (ok != true) return;
+
+    await db.transaction((txn) async {
+      await txn.delete('stock_movements', where: 'item_id = ?', whereArgs: [itemId]);
+      await txn.delete('items', where: 'id = ?', whereArgs: [itemId]);
+    });
+    await _load();
+  }
+
   @override
   Widget build(BuildContext context) {
     final pSize = double.tryParse(_packSize.text.trim()) ?? 0;
@@ -1124,14 +1207,16 @@ class _ItemsStockScreenState extends State<ItemsStockScreen> {
                       if (isLow)
                         Container(
                           padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                          decoration: BoxDecoration(color: const Color(0xFF3B1214), borderRadius: BorderRadius.circular(6), border: Border.all(color: _kDebitRed)),
+                          decoration: BoxDecoration(color: const Color(0xFFFFEBEE), borderRadius: BorderRadius.circular(6)),
                           child: const Text('LOW', style: TextStyle(color: _kDebitRed, fontSize: 10, fontWeight: FontWeight.bold)),
                         ),
                     ]),
                     subtitle: Text(size > 0 ? '${stock.toStringAsFixed(2)} ${it['base_unit']} ($packs ${it['pack_label']} + ${rem.toStringAsFixed(2)})' : '${stock.toStringAsFixed(2)} ${it['base_unit']}'),
                     trailing: Row(mainAxisSize: MainAxisSize.min, children: [
-                      IconButton(icon: const Icon(Icons.add_box_outlined, color: _kForest), onPressed: () => _bulkStockDialog(it, true)),
-                      IconButton(icon: const Icon(Icons.indeterminate_check_box_outlined, color: _kDebitRed), onPressed: () => _bulkStockDialog(it, false)),
+                      IconButton(icon: const Icon(Icons.add_box_outlined, color: _kForest), tooltip: 'Add Stock', onPressed: () => _bulkStockDialog(it, true)),
+                      IconButton(icon: const Icon(Icons.indeterminate_check_box_outlined, color: _kDebitRed), tooltip: 'Deduct Stock', onPressed: () => _bulkStockDialog(it, false)),
+                      IconButton(icon: const Icon(Icons.edit_outlined, color: _kForest), tooltip: 'Edit Item', onPressed: () => _editItemDialog(it)),
+                      IconButton(icon: const Icon(Icons.delete_outline, color: _kDebitRed), tooltip: 'Delete Item', onPressed: () => _deleteItem(it)),
                     ]),
                   ),
                 );
@@ -2029,6 +2114,118 @@ class _CustomerLedgerScreenState extends State<CustomerLedgerScreen> {
     await _load();
   }
 
+  Future<void> _editCustomerDialog(RowMap c) async {
+    final cid = _toInt(c['id']);
+    final nameCtrl = TextEditingController(text: (c['name'] ?? '').toString());
+    final phoneCtrl = TextEditingController(text: (c['phone'] ?? '').toString());
+    final areaCtrl = TextEditingController(text: (c['area'] ?? '').toString());
+    final db = await AppDatabase.instance.db;
+    final openRows = await db.query('ledger_entries', where: "customer_id = ? AND entry_type = 'OPENING'", whereArgs: [cid]);
+    double openVal = 0.0;
+    for (final r in openRows) {
+      openVal = _round2(openVal + _toDouble(r['debit']) - _toDouble(r['credit']));
+    }
+    final openCtrl = TextEditingController(text: openVal.toStringAsFixed(2));
+
+    if (!mounted) return;
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (_) => AlertDialog(
+        title: Text('Edit Customer: ${c['name']}'),
+        content: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              TextField(controller: nameCtrl, decoration: const InputDecoration(labelText: 'Name *')),
+              const SizedBox(height: 8),
+              TextField(controller: phoneCtrl, keyboardType: TextInputType.phone, decoration: const InputDecoration(labelText: 'Mobile')),
+              const SizedBox(height: 8),
+              TextField(controller: areaCtrl, decoration: const InputDecoration(labelText: 'Area')),
+              const SizedBox(height: 8),
+              TextField(controller: openCtrl, keyboardType: const TextInputType.numberWithOptions(decimal: true, signed: true), decoration: const InputDecoration(labelText: 'Opening Balance ₹')),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Cancel')),
+          ElevatedButton(onPressed: () => Navigator.pop(context, true), child: const Text('Update')),
+        ],
+      ),
+    );
+    if (ok != true || nameCtrl.text.trim().isEmpty) return;
+
+    final newOpen = _round2(double.tryParse(openCtrl.text.trim()) ?? 0);
+    final session = _sessionForDate(DateTime.now());
+    final now = DateTime.now().toIso8601String();
+
+    await db.transaction((txn) async {
+      await txn.update(
+        'customers',
+        {
+          'name': nameCtrl.text.trim(),
+          'phone': phoneCtrl.text.trim(),
+          'area': areaCtrl.text.trim(),
+        },
+        where: 'id = ?',
+        whereArgs: [cid],
+      );
+      await txn.delete('ledger_entries', where: "customer_id = ? AND entry_type = 'OPENING'", whereArgs: [cid]);
+      if (newOpen != 0) {
+        await txn.insert('ledger_entries', {
+          'customer_id': cid,
+          'entry_type': 'OPENING',
+          'debit': newOpen > 0 ? newOpen : 0,
+          'credit': newOpen < 0 ? newOpen.abs() : 0,
+          'note': 'Opening',
+          'session_label': session,
+          'created_at': now,
+        });
+      }
+      await _recalculateCustomerLedgerTxn(txn, cid);
+    });
+    await _load();
+  }
+
+  Future<void> _deleteCustomer(RowMap c) async {
+    final cid = _toInt(c['id']);
+    final db = await AppDatabase.instance.db;
+    final invRef = await db.rawQuery('SELECT COUNT(*) AS c FROM invoices WHERE customer_id = ?', [cid]);
+    final payRef = await db.rawQuery('SELECT COUNT(*) AS c FROM payments WHERE customer_id = ?', [cid]);
+    final doRef = await db.rawQuery('SELECT COUNT(*) AS c FROM delivery_orders WHERE customer_id = ?', [cid]);
+    final txCount = _toInt(invRef.first['c']) + _toInt(payRef.first['c']) + _toInt(doRef.first['c']);
+
+    if (!mounted) return;
+    if (txCount > 0) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Delete blocked: ${c['name']} ke $txCount bills/receipts/D.O. record hain. Pehle unhe delete karein.')),
+      );
+      return;
+    }
+
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (_) => AlertDialog(
+        title: Text('Delete ${c['name']}?'),
+        content: const Text('Customer aur uski opening ledger entry permanent delete ho jayegi.'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Cancel')),
+          ElevatedButton(
+            style: ElevatedButton.styleFrom(backgroundColor: _kDebitRed),
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('Delete'),
+          ),
+        ],
+      ),
+    );
+    if (ok != true) return;
+
+    await db.transaction((txn) async {
+      await txn.delete('ledger_entries', where: 'customer_id = ?', whereArgs: [cid]);
+      await txn.delete('customers', where: 'id = ?', whereArgs: [cid]);
+    });
+    await _load();
+  }
+
   @override
   Widget build(BuildContext context) {
     final filtered = _customers.where((c) => '${c['name']} ${c['area']} ${c['phone']}'.toLowerCase().contains(_q.toLowerCase())).toList();
@@ -2072,7 +2269,11 @@ class _CustomerLedgerScreenState extends State<CustomerLedgerScreen> {
                 return ListTile(
                   title: Text('${c['name']}'),
                   subtitle: Text('${c['area'] ?? ''} • ${c['phone'] ?? ''}'),
-                  trailing: Text('₹${bal.toStringAsFixed(2)}', style: TextStyle(fontWeight: FontWeight.bold, color: bal > 0 ? _kDebitRed : _kForest)),
+                  trailing: Row(mainAxisSize: MainAxisSize.min, children: [
+                    Text('₹${bal.toStringAsFixed(2)}', style: TextStyle(fontWeight: FontWeight.bold, color: bal > 0 ? _kDebitRed : _kForest)),
+                    IconButton(icon: const Icon(Icons.edit_outlined, color: _kForest), tooltip: 'Edit Customer', onPressed: () => _editCustomerDialog(c)),
+                    IconButton(icon: const Icon(Icons.delete_outline, color: _kDebitRed), tooltip: 'Delete Customer', onPressed: () => _deleteCustomer(c)),
+                  ]),
                   onTap: () async {
                     await Navigator.push(context, MaterialPageRoute(builder: (_) => CustomerTAccountScreen(customerId: _toInt(c['id']))));
                     await _load();
