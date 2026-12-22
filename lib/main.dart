@@ -25,11 +25,16 @@ typedef PendingCard = Map<String, Object>;
 typedef CardList = List<PendingCard>;
 
 const Color _kForest = Color(0xFF1B5E20);
-const Color _kForestDark = Color(0xFF103A14);
+const Color _kForestDark = Color(0xFF0A2410);
 const Color _kGold = Color(0xFFF9E04B);
-const Color _kSurface = Color(0xFFF3F6F3);
-const Color _kBorder = Color(0xFFD8E3D9);
-const Color _kDebitRed = Color(0xFFB71C1C);
+const Color _kGoldSoft = Color(0x4DF9E04B);
+const Color _kSurface = Color(0xFF091B0E);
+const Color _kCardDark = Color(0xFF123019);
+const Color _kInputDark = Color(0xFF0E2614);
+const Color _kBorder = Color(0xFF2E5A36);
+const Color _kDebitRed = Color(0xFFFF6B6B);
+const Color _kPaper = Color(0xFFFFFFFF);
+const Color _kInkDark = Color(0xFF111B13);
 
 // Offline HMAC-SHA256 license secret (keep consistent with tools/license_key_gen.dart)
 const String _kLicenseSecret = 'KK_LABHAM_TENDUKHEDA_2026_SECRET_V1';
@@ -50,25 +55,36 @@ class KiranaKhataApp extends StatelessWidget {
       title: 'Kirana Khata',
       debugShowCheckedModeBanner: false,
       theme: ThemeData(
-        colorScheme: ColorScheme.fromSeed(seedColor: _kForest, primary: _kForest),
+        brightness: Brightness.dark,
+        colorScheme: const ColorScheme.dark(
+          primary: _kGold,
+          onPrimary: _kForestDark,
+          secondary: _kForest,
+          onSecondary: Colors.white,
+          surface: _kCardDark,
+          onSurface: Colors.white,
+        ),
         scaffoldBackgroundColor: _kSurface,
         useMaterial3: true,
         appBarTheme: const AppBarTheme(
-          backgroundColor: _kForest,
-          foregroundColor: Colors.white,
+          backgroundColor: _kForestDark,
+          foregroundColor: _kGold,
           elevation: 0,
+          shape: Border(bottom: BorderSide(color: _kGoldSoft, width: 1)),
         ),
         cardTheme: CardThemeData(
-          color: Colors.white,
+          color: _kCardDark,
           elevation: 0,
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(16),
-            side: const BorderSide(color: _kBorder),
+            side: const BorderSide(color: _kGoldSoft, width: 1),
           ),
         ),
         inputDecorationTheme: InputDecorationTheme(
           filled: true,
-          fillColor: const Color(0xFFFAFDF9),
+          fillColor: _kInputDark,
+          labelStyle: const TextStyle(color: Colors.white70),
+          hintStyle: const TextStyle(color: Colors.white54),
           isDense: true,
           border: OutlineInputBorder(
             borderRadius: BorderRadius.circular(10),
@@ -80,17 +96,25 @@ class KiranaKhataApp extends StatelessWidget {
           ),
           focusedBorder: OutlineInputBorder(
             borderRadius: BorderRadius.circular(10),
-            borderSide: const BorderSide(color: _kForest, width: 1.5),
+            borderSide: const BorderSide(color: _kGold, width: 1.5),
           ),
         ),
         elevatedButtonTheme: ElevatedButtonThemeData(
           style: ElevatedButton.styleFrom(
-            backgroundColor: _kForest,
-            foregroundColor: Colors.white,
+            backgroundColor: _kGold,
+            foregroundColor: _kForestDark,
             shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-            textStyle: const TextStyle(fontWeight: FontWeight.w600, fontSize: 15),
+            textStyle: const TextStyle(fontWeight: FontWeight.w700, fontSize: 15),
           ),
         ),
+        outlinedButtonTheme: OutlinedButtonThemeData(
+          style: OutlinedButton.styleFrom(
+            foregroundColor: _kGold,
+            side: const BorderSide(color: _kGoldSoft),
+            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+          ),
+        ),
+        dividerColor: _kGoldSoft,
       ),
       home: const StartupGate(),
     );
@@ -480,8 +504,8 @@ class _ShopSetupScreenState extends State<ShopSetupScreen> {
                   Container(
                     height: 120,
                     decoration: BoxDecoration(
-                      color: const Color(0xFFFAFDF9),
-                      border: Border.all(color: _kBorder),
+                      color: _kPaper,
+                      border: Border.all(color: _kGoldSoft),
                       borderRadius: BorderRadius.circular(12),
                     ),
                     child: GestureDetector(
@@ -900,8 +924,8 @@ class _Tile extends StatelessWidget {
             children: [
               Container(
                 padding: const EdgeInsets.all(10),
-                decoration: BoxDecoration(color: const Color(0xFFEAF3EB), borderRadius: BorderRadius.circular(12)),
-                child: Icon(icon, size: 28, color: _kForest),
+                decoration: BoxDecoration(color: _kInputDark, borderRadius: BorderRadius.circular(12), border: Border.all(color: _kGoldSoft)),
+                child: Icon(icon, size: 28, color: _kGold),
               ),
               const SizedBox(height: 8),
               Padding(
@@ -1100,7 +1124,7 @@ class _ItemsStockScreenState extends State<ItemsStockScreen> {
                       if (isLow)
                         Container(
                           padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                          decoration: BoxDecoration(color: const Color(0xFFFFEBEE), borderRadius: BorderRadius.circular(6)),
+                          decoration: BoxDecoration(color: const Color(0xFF3B1214), borderRadius: BorderRadius.circular(6), border: Border.all(color: _kDebitRed)),
                           child: const Text('LOW', style: TextStyle(color: _kDebitRed, fontSize: 10, fontWeight: FontWeight.bold)),
                         ),
                     ]),
@@ -1903,7 +1927,7 @@ class _DocCopyScreenState extends State<DocCopyScreen> {
               child: RepaintBoundary(
                 key: _captureKey,
                 child: Container(
-                  color: _kSurface,
+                  color: _kPaper,
                   padding: const EdgeInsets.all(6),
                   child: Column(
                     children: [
