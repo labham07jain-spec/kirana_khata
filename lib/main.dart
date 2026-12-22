@@ -293,7 +293,7 @@ class _ActivationLockScreenState extends State<ActivationLockScreen> {
                   SizedBox(
                     width: double.infinity,
                     child: OutlinedButton.icon(
-                      onPressed: () async => SharePlus.instance.share(ShareParams(text: 'Kirana Khata Request Code: ${widget.deviceCode}')),
+                      onPressed: () async => Share.share('Kirana Khata Request Code: ${widget.deviceCode}'),
                       icon: const Icon(Icons.share),
                       label: const Text('Share Request Code'),
                     ),
@@ -366,6 +366,7 @@ class _ShopSetupScreenState extends State<ShopSetupScreen> {
   }
 
   Future<void> _browseSignature() async {
+    final picker = ImagePicker();
     final picked = await picker.pickImage(source: ImageSource.gallery, maxWidth: 600, imageQuality: 75);
     if (picked == null) return;
     final raw = await File(picked.path).readAsBytes();
@@ -2998,5 +2999,5 @@ String _amountInWords(double amt, {bool roundNearest = false}) {
   if (thousand > 0) parts.add('${twoDigits(thousand)} Thousand');
   if (n > 0) parts.add(threeDigits(n));
 
-  return '${parts.join('\n')} Only /-';
+  return '${parts.join(' ')} Only /-';
 }
