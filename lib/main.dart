@@ -701,6 +701,7 @@ Future<void> _recalculateCustomerLedgerTxn(DatabaseExecutor exec, int customerId
   final invs = await exec.query('invoices', where: 'customer_id = ?', whereArgs: [customerId], orderBy: 'created_at ASC, id ASC');
   final pays = await exec.query('payments', where: 'customer_id = ?', whereArgs: [customerId], orderBy: 'created_at ASC, id ASC');
 
+  await exec.delete('ledger_entries', where: "customer_id = ? AND entry_type = 'OPENING_SETTLE'", whereArgs: [customerId]);
   for (final inv in invs) {
     final invId = _toInt(inv['id']);
     await exec.delete('payment_allocations', where: 'invoice_id = ?', whereArgs: [invId]);
@@ -729,6 +730,36 @@ Future<void> _recalculateCustomerLedgerTxn(DatabaseExecutor exec, int customerId
     await exec.update('payments', {'old_balance': oldBal, 'new_balance': runningBal}, where: 'id = ?', whereArgs: [payId]);
 
     double rem = amt;
+    // FIFO Step 1: Clear Opening / Carry-Forward debit first
+    if (opening > 0) {
+      final openRowsNow = await exec.query(
+        'ledger_entries',
+        where: "customer_id = ? AND entry_type = 'OPENING'",
+        whereArgs: [customerId],
+        orderBy: 'id ASC',
+      );
+      double openPending = 0.0;
+      for (final r in openRowsNow) {
+        openPending = _round2(openPending + _toDouble(r['debit']) - _toDouble(r['credit']));
+      }
+      if (openPending > 0) {
+        final appliedOpen = rem >= openPending ? openPending : rem;
+        rem = _round2(rem - appliedOpen);
+        if (appliedOpen > 0) {
+          await exec.insert('ledger_entries', {
+            'customer_id': customerId,
+            'entry_type': 'OPENING_SETTLE',
+            'ref_id': payId,
+            'debit': 0,
+            'credit': appliedOpen,
+            'note': 'FIFO Settled Opening by ${(pay['receipt_no'] ?? 'RCP').toString()}',
+            'session_label': (pay['session_label'] ?? _sessionForDate(DateTime.now())).toString(),
+            'created_at': (pay['created_at'] ?? now).toString(),
+          });
+        }
+      }
+    }
+    // FIFO Step 2: Clear invoices in chronological order
     for (final inv in invs) {
       if (rem <= 0) break;
       final invId = _toInt(inv['id']);
@@ -1245,6 +1276,8 @@ class _LineDraft {
   double qty;
   double rate;
   bool updateMaster;
+  late final TextEditingController qtyCtrl;
+  late final TextEditingController rateCtrl;
 
   _LineDraft({
     required this.itemId,
@@ -1258,7 +1291,15 @@ class _LineDraft {
     required this.qty,
     required this.rate,
     this.updateMaster = false,
-  });
+  }) {
+    qtyCtrl = TextEditingController(text: qty.toString());
+    rateCtrl = TextEditingController(text: rate.toStringAsFixed(2));
+  }
+
+  void dispose() {
+    qtyCtrl.dispose();
+    rateCtrl.dispose();
+  }
 
   double get qtyBase => (soldUnit == 'PACK' && packSize > 0) ? _round2(qty * packSize) : _round2(qty);
   double get lineTotal => _round2(qty * rate);
@@ -1283,6 +1324,15 @@ class _DocBuilderScreenState extends State<DocBuilderScreen> {
   String _existingCreatedAt = '';
   DateTime _docDate = DateTime.now();
   bool _loading = true;
+
+  @override
+  void dispose() {
+    for (final l in _lines) {
+      l.dispose();
+    }
+    _paidCtrl.dispose();
+    super.dispose();
+  }
 
   @override
   void initState() {
@@ -1521,10 +1571,17 @@ class _DocBuilderScreenState extends State<DocBuilderScreen> {
                             children: [
                               Row(children: [
                                 Expanded(child: Text(l.itemName, style: const TextStyle(fontWeight: FontWeight.w700))),
-                                IconButton(icon: const Icon(Icons.delete_outline), onPressed: () => setState(() => _lines.removeAt(i))),
+                                IconButton(icon: const Icon(Icons.delete_outline), onPressed: () => setState(() { final removed = _lines.removeAt(i); removed.dispose(); })),
                               ]),
                               Row(children: [
-                                Expanded(child: TextFormField(initialValue: l.qty.toString(), keyboardType: const TextInputType.numberWithOptions(decimal: true), decoration: const InputDecoration(labelText: 'Qty'), onChanged: (v) => setState(() => l.qty = double.tryParse(v) ?? 0))),
+                                Expanded(
+                                  child: TextFormField(
+                                    controller: l.qtyCtrl,
+                                    keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                                    decoration: const InputDecoration(labelText: 'Qty'),
+                                    onChanged: (v) => setState(() => l.qty = double.tryParse(v.trim()) ?? 0),
+                                  ),
+                                ),
                                 const SizedBox(width: 8),
                                 DropdownButton<String>(
                                   value: l.soldUnit,
@@ -1535,10 +1592,18 @@ class _DocBuilderScreenState extends State<DocBuilderScreen> {
                                   onChanged: (v) => setState(() {
                                     l.soldUnit = v ?? 'BASE';
                                     l.rate = l.soldUnit == 'PACK' ? (l.packRate ?? _round2(l.rateBase * l.packSize)) : l.rateBase;
+                                    l.rateCtrl.text = l.rate.toStringAsFixed(2);
                                   }),
                                 ),
                                 const SizedBox(width: 8),
-                                Expanded(child: TextFormField(key: ValueKey('${l.itemId}-${l.soldUnit}-${l.rate}'), initialValue: l.rate.toStringAsFixed(2), keyboardType: const TextInputType.numberWithOptions(decimal: true), decoration: const InputDecoration(labelText: 'Rate (₹)'), onChanged: (v) => setState(() => l.rate = double.tryParse(v) ?? 0))),
+                                Expanded(
+                                  child: TextFormField(
+                                    controller: l.rateCtrl,
+                                    keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                                    decoration: const InputDecoration(labelText: 'Rate (₹)'),
+                                    onChanged: (v) => setState(() => l.rate = double.tryParse(v.trim()) ?? 0),
+                                  ),
+                                ),
                               ]),
                               Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
                                 Row(children: [Checkbox(value: l.updateMaster, onChanged: (v) => setState(() => l.updateMaster = v ?? false)), const Text('Update Master Rate', style: TextStyle(fontSize: 12))]),
@@ -2301,6 +2366,8 @@ class _CustomerTAccountScreenState extends State<CustomerTAccountScreen> {
   RowMap? _customer;
   RowMap? _shop;
   double _openingBal = 0.0;
+  double _openingSettled = 0.0;
+  String _openingRemark = 'Opening Balance';
   CardList _blocks = [];
 
   @override
@@ -2313,10 +2380,18 @@ class _CustomerTAccountScreenState extends State<CustomerTAccountScreen> {
     final db = await AppDatabase.instance.db;
     final cRows = await db.query('customers', where: 'id = ?', whereArgs: [widget.customerId]);
     final sRows = await db.query('shop_profile', where: 'id = 1');
-    final openRows = await db.query('ledger_entries', where: "customer_id = ? AND entry_type = 'OPENING'", whereArgs: [widget.customerId]);
+    final openRows = await db.query('ledger_entries', where: "customer_id = ? AND entry_type = 'OPENING'", whereArgs: [widget.customerId], orderBy: 'id ASC');
     double opening = 0.0;
+    final remarks = <String>[];
     for (final r in openRows) {
       opening = _round2(opening + _toDouble(r['debit']) - _toDouble(r['credit']));
+      final note = (r['note'] ?? '').toString().trim();
+      if (note.isNotEmpty && !remarks.contains(note)) remarks.add(note);
+    }
+    final settleRows = await db.query('ledger_entries', where: "customer_id = ? AND entry_type = 'OPENING_SETTLE'", whereArgs: [widget.customerId]);
+    double settledOpen = 0.0;
+    for (final r in settleRows) {
+      settledOpen = _round2(settledOpen + _toDouble(r['credit']));
     }
     final invs = await db.query('invoices', where: 'customer_id = ?', whereArgs: [widget.customerId], orderBy: 'created_at ASC, id ASC');
 
@@ -2345,6 +2420,8 @@ class _CustomerTAccountScreenState extends State<CustomerTAccountScreen> {
         _customer = cRows.isNotEmpty ? cRows.first : null;
         _shop = sRows.isNotEmpty ? sRows.first : null;
         _openingBal = opening;
+        _openingSettled = settledOpen;
+        _openingRemark = remarks.isEmpty ? 'Opening Balance' : remarks.join(' / ');
         _blocks = blocks;
       });
     }
@@ -2480,6 +2557,42 @@ class _CustomerTAccountScreenState extends State<CustomerTAccountScreen> {
                       padding: EdgeInsets.symmetric(horizontal: 10, vertical: 4),
                       child: Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [Text('CREDIT / JAMA', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600)), Text('DEBIT / NAAM', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600))]),
                     ),
+                    if (_openingBal > 0) ...[
+                      Builder(builder: (_) {
+                        final openPending = (_openingBal - _openingSettled).clamp(0.0, _openingBal);
+                        final openCleared = openPending <= 0.009;
+                        return Container(
+                          decoration: BoxDecoration(
+                            color: const Color(0xFFFFFCE8),
+                            border: Border(
+                              bottom: BorderSide(width: openCleared ? 2.5 : 1.0, color: openCleared ? _kForest : _kGold),
+                            ),
+                          ),
+                          padding: const EdgeInsets.all(10),
+                          child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                            Expanded(
+                              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                                Text(
+                                  openCleared
+                                      ? 'Cleared by Jama: ₹${_openingSettled.toStringAsFixed(0)}'
+                                      : 'FIFO Settled: ₹${_openingSettled.toStringAsFixed(0)}',
+                                  style: const TextStyle(color: _kForest, fontSize: 12, fontWeight: FontWeight.w600),
+                                ),
+                                const Text('Remarks: Opening / Carry Forward', style: const TextStyle(fontSize: 11, color: Colors.black54)),
+                              ]),
+                            ),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: Column(crossAxisAlignment: CrossAxisAlignment.end, children: [
+                                Text('OPENING / CF ($_openingRemark)', style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: _kForestDark)),
+                                Text('₹${_openingBal.toStringAsFixed(0)}', style: const TextStyle(fontWeight: FontWeight.bold, color: _kDebitRed)),
+                                Text(openCleared ? 'Settled' : 'Pend: ₹${openPending.toStringAsFixed(0)}', style: const TextStyle(fontSize: 11)),
+                              ]),
+                            ),
+                          ]),
+                        );
+                      }),
+                    ],
                     Expanded(
                       child: ListView.builder(
                         itemCount: _blocks.length,
