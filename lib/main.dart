@@ -714,6 +714,7 @@ Future<void> _recalculateCustomerLedgerTxn(DatabaseExecutor exec, int customerId
   }
 
   double runningBal = opening;
+  double openPending = opening > 0 ? opening : 0.0;
   final invState = <int, double>{
     for (final inv in invs) _toInt(inv['id']): _round2(_toDouble(inv['total_amount'])),
   };
@@ -730,33 +731,22 @@ Future<void> _recalculateCustomerLedgerTxn(DatabaseExecutor exec, int customerId
     await exec.update('payments', {'old_balance': oldBal, 'new_balance': runningBal}, where: 'id = ?', whereArgs: [payId]);
 
     double rem = amt;
-    // FIFO Step 1: Clear Opening / Carry-Forward debit first
-    if (opening > 0) {
-      final openRowsNow = await exec.query(
-        'ledger_entries',
-        where: "customer_id = ? AND entry_type = 'OPENING'",
-        whereArgs: [customerId],
-        orderBy: 'id ASC',
-      );
-      double openPending = 0.0;
-      for (final r in openRowsNow) {
-        openPending = _round2(openPending + _toDouble(r['debit']) - _toDouble(r['credit']));
-      }
-      if (openPending > 0) {
-        final appliedOpen = rem >= openPending ? openPending : rem;
-        rem = _round2(rem - appliedOpen);
-        if (appliedOpen > 0) {
-          await exec.insert('ledger_entries', {
-            'customer_id': customerId,
-            'entry_type': 'OPENING_SETTLE',
-            'ref_id': payId,
-            'debit': 0,
-            'credit': appliedOpen,
-            'note': 'FIFO Settled Opening by ${(pay['receipt_no'] ?? 'RCP').toString()}',
-            'session_label': (pay['session_label'] ?? _sessionForDate(DateTime.now())).toString(),
-            'created_at': (pay['created_at'] ?? now).toString(),
-          });
-        }
+    // FIFO Step 1: Clear Opening / Carry-Forward debit first (capped strictly to openPending)
+    if (opening > 0 && openPending > 0) {
+      final appliedOpen = rem >= openPending ? openPending : rem;
+      openPending = _round2(openPending - appliedOpen);
+      rem = _round2(rem - appliedOpen);
+      if (appliedOpen > 0) {
+        await exec.insert('ledger_entries', {
+          'customer_id': customerId,
+          'entry_type': 'OPENING_SETTLE',
+          'ref_id': payId,
+          'debit': 0,
+          'credit': appliedOpen,
+          'note': 'FIFO Settled Opening by ${(pay['receipt_no'] ?? 'RCP').toString()}',
+          'session_label': (pay['session_label'] ?? _sessionForDate(DateTime.now())).toString(),
+          'created_at': (pay['created_at'] ?? now).toString(),
+        });
       }
     }
     // FIFO Step 2: Clear invoices in chronological order
@@ -2388,10 +2378,13 @@ class _CustomerTAccountScreenState extends State<CustomerTAccountScreen> {
       final note = (r['note'] ?? '').toString().trim();
       if (note.isNotEmpty && !remarks.contains(note)) remarks.add(note);
     }
-    final settleRows = await db.query('ledger_entries', where: "customer_id = ? AND entry_type = 'OPENING_SETTLE'", whereArgs: [widget.customerId]);
+    final settleRows = await db.query('ledger_entries', where: "customer_id = ? AND entry_type = 'OPENING_SETTLE'", whereArgs: [widget.customerId], orderBy: 'id ASC');
     double settledOpen = 0.0;
     for (final r in settleRows) {
       settledOpen = _round2(settledOpen + _toDouble(r['credit']));
+    }
+    if (opening > 0 && settledOpen > opening) {
+      settledOpen = opening;
     }
     final invs = await db.query('invoices', where: 'customer_id = ?', whereArgs: [widget.customerId], orderBy: 'created_at ASC, id ASC');
 
