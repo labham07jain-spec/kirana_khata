@@ -2815,11 +2815,45 @@ class _AreaPendingScreenState extends State<AreaPendingScreen> {
     for (final c in custs) {
       final cid = _toInt(c['id']);
       final invs = await db.query('invoices', where: 'customer_id = ? AND pending_amount > 0 AND created_at <= ?', whereArgs: [cid, endIso], orderBy: 'created_at ASC, id ASC');
-      final sum = _round2(invs.fold<double>(0, (s, r) => s + _toDouble(r['pending_amount'])));
-      final bal = sum > 0 ? sum : _toDouble(c['balance']);
-      if (bal <= 0 && !_showZero) continue;
-      final BillLines bills = invs.map((r) => '${_toDouble(r['pending_amount']).toStringAsFixed(0)} - ${_shortDate(r['created_at'])}').toList();
-      built.add({'name': c['name'].toString(), 'total': bal, 'bills': bills});
+      final invPendSum = _round2(invs.fold<double>(0, (s, r) => s + _toDouble(r['pending_amount'])));
+
+      final openRows = await db.query(
+        'ledger_entries',
+        where: "customer_id = ? AND entry_type = 'OPENING' AND created_at <= ?",
+        whereArgs: [cid, endIso],
+        orderBy: 'id ASC',
+      );
+      double opening = 0.0;
+      final remarks = <String>[];
+      for (final r in openRows) {
+        opening = _round2(opening + _toDouble(r['debit']) - _toDouble(r['credit']));
+        final note = (r['note'] ?? '').toString().trim();
+        if (note.isNotEmpty && !remarks.contains(note)) remarks.add(note);
+      }
+      final settleRows = await db.query(
+        'ledger_entries',
+        where: "customer_id = ? AND entry_type = 'OPENING_SETTLE' AND created_at <= ?",
+        whereArgs: [cid, endIso],
+      );
+      double settledOpen = 0.0;
+      for (final r in settleRows) {
+        settledOpen = _round2(settledOpen + _toDouble(r['credit']));
+      }
+      final openPending = opening > 0 ? (opening - settledOpen).clamp(0.0, opening).toDouble() : 0.0;
+      final openRemark = remarks.isEmpty ? 'Opening / CF' : remarks.join(' / ');
+
+      final custBal = _round2(_toDouble(c['balance']));
+      final total = (invPendSum + openPending) > 0 ? _round2(invPendSum + openPending) : custBal;
+      if (total <= 0 && !_showZero) continue;
+
+      final BillLines bills = [];
+      if (openPending > 0.009) {
+        bills.add('${openPending.toStringAsFixed(0)} - CF ($openRemark)');
+      }
+      for (final r in invs) {
+        bills.add('${_toDouble(r['pending_amount']).toStringAsFixed(0)} - ${_shortDate(r['created_at'])}');
+      }
+      built.add({'name': c['name'].toString(), 'total': total, 'bills': bills});
     }
     if (built.isEmpty && _showZero) {
       final BillLines sample = [];
